@@ -35,6 +35,7 @@ export function useWebRTC(localStream, userName = 'Guest') {
 
   // مراجع ثابتة (Refs) لإدارة الاتصالات خارج الـ React Render Cycle
   const wsRef = useRef(null);
+  const myPeerIdRef = useRef(null);
   const peerConnectionsRef = useRef(new Map()); // Map<peerId, RTCPeerConnection>
   const pendingIceCandidatesRef = useRef(new Map()); // Map<peerId, RTCIceCandidateInit[]>
   const remoteStreamsMapRef = useRef(new Map()); // Map<peerId, MediaStream>
@@ -63,11 +64,15 @@ export function useWebRTC(localStream, userName = 'Guest') {
                 transceiver.direction = 'sendrecv';
               } catch {}
             }
-            transceiver.sender.replaceTrack(track).catch(() => {});
+            if (transceiver.sender.track !== track) {
+              transceiver.sender.replaceTrack(track).catch(() => {});
+            }
           } else {
             const sender = pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
             if (sender) {
-              sender.replaceTrack(track).catch(() => {});
+              if (sender.track !== track) {
+                sender.replaceTrack(track).catch(() => {});
+              }
             } else {
               try {
                 pc.addTrack(track, localStream);
@@ -254,11 +259,12 @@ export function useWebRTC(localStream, userName = 'Guest') {
 
       ws.onmessage = async (event) => {
         try {
-          const { type, payload } = JSON.parse(event.data);
+          const { type, payload, message } = JSON.parse(event.data);
 
           switch (type) {
             // تأكيد الانضمام وقائمة الأعضاء وإعدادات الإشراف
             case 'ROOM_JOINED': {
+              myPeerIdRef.current = payload.peerId;
               setMyPeerId(payload.peerId);
               setIsHost(Boolean(payload.isHost));
               setHostPeerId(payload.hostPeerId || null);
@@ -418,22 +424,34 @@ export function useWebRTC(localStream, userName = 'Guest') {
             break;
           }
 
-          // تحديث إعدادات الإشراف في الغرفة
+          // تحديث إعدادات الإشراف في الغرفة أو نقل صلاحية المشرف عند مغادرته
           case 'ROOM_CONFIG_UPDATED': {
+            const nextHostPeerId = payload?.hostPeerId;
+            if (nextHostPeerId) {
+              setHostPeerId(nextHostPeerId);
+              setIsHost(nextHostPeerId === myPeerIdRef.current);
+            }
             if (payload?.roomConfig) {
               setRoomConfig(payload.roomConfig);
-              if (payload.roomConfig.mandatoryCamera) {
-                setRemotePeers((prev) => {
-                  const next = { ...prev };
-                  Object.keys(next).forEach((pId) => {
-                    if (pId !== payload.hostPeerId && next[pId]) {
-                      next[pId] = { ...next[pId], isVideoOff: false };
-                    }
-                  });
-                  return next;
-                });
-              }
             }
+            setRemotePeers((prev) => {
+              const next = { ...prev };
+              let changed = false;
+              Object.keys(next).forEach((pId) => {
+                const currentPeer = next[pId];
+                if (!currentPeer) return;
+                const nextIsHost = nextHostPeerId ? pId === nextHostPeerId : currentPeer.isHost;
+                const nextIsVideoOff =
+                  payload?.roomConfig?.mandatoryCamera && pId !== nextHostPeerId
+                    ? false
+                    : currentPeer.isVideoOff;
+                if (currentPeer.isHost !== nextIsHost || currentPeer.isVideoOff !== nextIsVideoOff) {
+                  next[pId] = { ...currentPeer, isHost: nextIsHost, isVideoOff: nextIsVideoOff };
+                  changed = true;
+                }
+              });
+              return changed ? next : prev;
+            });
             break;
           }
 
@@ -486,6 +504,13 @@ export function useWebRTC(localStream, userName = 'Guest') {
           case 'ROOM_FULL': {
             setSignalingError(payload.message);
             ws.close();
+            break;
+          }
+
+          case 'ERROR': {
+            if (message || payload?.message) {
+              setSignalingError(message || payload.message);
+            }
             break;
           }
 
@@ -587,6 +612,7 @@ export function useWebRTC(localStream, userName = 'Guest') {
     setStatsMap({});
     setChatMessages([]);
     setRoomId(null);
+    myPeerIdRef.current = null;
     setMyPeerId(null);
     setIsHost(false);
     setHostPeerId(null);
@@ -603,23 +629,39 @@ export function useWebRTC(localStream, userName = 'Guest') {
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         try {
           const report = await pc.getStats(null);
-          let rtt = 0, packetsLost = 0, frameWidth = 0, frameHeight = 0, fps = 0;
+          let rtt = null;
+          let packetsLost = null;
+          let frameWidth = 0;
+          let frameHeight = 0;
+          let fps = null;
+
           report.forEach((r) => {
-            if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.currentRoundTripTime) {
+            if (
+              r.type === 'candidate-pair' &&
+              r.state === 'succeeded' &&
+              r.nominated !== false &&
+              typeof r.currentRoundTripTime === 'number'
+            ) {
               rtt = Math.round(r.currentRoundTripTime * 1000);
             }
             if (r.type === 'inbound-rtp' && r.kind === 'video') {
-              packetsLost = r.packetsLost || 0;
+              packetsLost = typeof r.packetsLost === 'number' ? r.packetsLost : 0;
               frameWidth = r.frameWidth || 0;
               frameHeight = r.frameHeight || 0;
-              fps = r.framesPerSecond || 0;
+              if (typeof r.framesPerSecond === 'number') {
+                fps = Math.round(r.framesPerSecond);
+              }
             }
           });
+
           newStats[peerId] = {
-            rtt: rtt || 25,
+            rtt,
             packetsLost,
-            resolution: frameWidth ? `${frameWidth}x${frameHeight}` : '720p HD',
-            fps: fps || 30,
+            frameWidth,
+            frameHeight,
+            framesPerSecond: fps,
+            resolution: frameWidth && frameHeight ? `${frameWidth}x${frameHeight}` : null,
+            fps,
           };
         } catch {}
       }
@@ -627,14 +669,16 @@ export function useWebRTC(localStream, userName = 'Guest') {
     setStatsMap(newStats);
   }, []);
 
+  const hasRemotePeers = Object.keys(remotePeers).length > 0;
+
   useEffect(() => {
-    if (isConnectedToSignaling && Object.keys(remotePeers).length > 0) {
+    if (isConnectedToSignaling && hasRemotePeers) {
       statsIntervalRef.current = setInterval(fetchConnectionStats, 2000);
     }
     return () => {
       if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
     };
-  }, [isConnectedToSignaling, remotePeers, fetchConnectionStats]);
+  }, [isConnectedToSignaling, hasRemotePeers, fetchConnectionStats]);
 
   useEffect(() => {
     return () => {

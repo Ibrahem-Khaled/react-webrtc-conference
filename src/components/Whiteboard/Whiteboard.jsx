@@ -95,6 +95,8 @@ export function Whiteboard({
   });
 
   const [canvasDimensions, setCanvasDimensions] = useState({ width: 1200, height: 700 });
+  const remoteCursorsRef = useRef(remoteCursors);
+  remoteCursorsRef.current = remoteCursors;
 
   // مراقبة حجم الحاوية وتحديث الكانفاس
   useEffect(() => {
@@ -262,9 +264,13 @@ export function Whiteboard({
     const { width, height } = canvasDimensions;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    ctx.scale(dpr, dpr);
+    const targetWidth = Math.round(width * dpr);
+    const targetHeight = Math.round(height * dpr);
+    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     drawBackgroundGrid(ctx, width, height);
 
@@ -393,6 +399,7 @@ export function Whiteboard({
    * مؤشر الليزر الحركي 60fps
    */
   useEffect(() => {
+    if (!isOpen) return undefined;
     let animationFrameId;
 
     const renderLaserLayer = () => {
@@ -403,9 +410,13 @@ export function Whiteboard({
       const { width, height } = canvasDimensions;
 
       const dpr = window.devicePixelRatio || 1;
-      laserCanvas.width = width * dpr;
-      laserCanvas.height = height * dpr;
-      ctx.scale(dpr, dpr);
+      const targetWidth = Math.round(width * dpr);
+      const targetHeight = Math.round(height * dpr);
+      if (laserCanvas.width !== targetWidth || laserCanvas.height !== targetHeight) {
+        laserCanvas.width = targetWidth;
+        laserCanvas.height = targetHeight;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       ctx.clearRect(0, 0, width, height);
 
@@ -442,7 +453,7 @@ export function Whiteboard({
         }
       });
 
-      Object.entries(remoteCursors).forEach(([, cursor]) => {
+      Object.entries(remoteCursorsRef.current).forEach(([, cursor]) => {
         if (!cursor) return;
         const cx = cursor.x * width;
         const cy = cursor.y * height;
@@ -484,7 +495,7 @@ export function Whiteboard({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [canvasDimensions, remoteCursors, laserTrailsRef, t]);
+  }, [isOpen, canvasDimensions, laserTrailsRef, t]);
 
   /**
    * معالجة أحداث الرسم
@@ -539,6 +550,8 @@ export function Whiteboard({
         redo();
       } else if (e.key === 'Escape') {
         setTextInputPos(null);
+      } else if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
       } else if (e.key.toLowerCase() === 'p') {
         setActiveTool('pen');
       } else if (e.key.toLowerCase() === 'e') {
@@ -549,7 +562,7 @@ export function Whiteboard({
         setActiveTool('laser');
       } else if (e.key.toLowerCase() === 't') {
         setActiveTool('text');
-      } else if (e.key.toLowerCase() === 's') {
+      } else if (e.key.toLowerCase() === 'n') {
         setActiveTool('sticky');
       }
     };
@@ -583,7 +596,11 @@ export function Whiteboard({
         onUndo={undo}
         onRedo={redo}
         onClear={clearBoard}
-        onExport={() => exportAsImage(canvasRef.current, isDarkTheme, locale)}
+        onExport={() => {
+          const isBoardDark =
+            canvasBgTheme === 'dark' || (canvasBgTheme === 'auto' && isDarkTheme);
+          exportAsImage(canvasRef.current, isBoardDark, locale);
+        }}
         layoutMode={layoutMode}
         onToggleLayoutMode={onToggleLayoutMode}
         onClose={onClose}

@@ -12,9 +12,10 @@ export function useMediaStream() {
   const [isAudioMuted, setIsAudioMuted] = useState(false);
   const [isVideoOff, setIsVideoOff] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
-  const [devices, setDevices] = useState({ audioInputs: [], videoInputs: [] });
+  const [devices, setDevices] = useState({ audioInputs: [], videoInputs: [], audioOutputs: [] });
   const [selectedAudioDevice, setSelectedAudioDevice] = useState('');
   const [selectedVideoDevice, setSelectedVideoDevice] = useState('');
+  const [selectedAudioOutput, setSelectedAudioOutput] = useState('');
   const [mediaError, setMediaError] = useState(null);
   const [audioLevel, setAudioLevel] = useState(0);
 
@@ -47,8 +48,9 @@ export function useMediaStream() {
 
       const audioInputs = deviceList.filter((d) => d.kind === 'audioinput');
       const videoInputs = deviceList.filter((d) => d.kind === 'videoinput');
+      const audioOutputs = deviceList.filter((d) => d.kind === 'audiooutput');
 
-      setDevices({ audioInputs, videoInputs });
+      setDevices({ audioInputs, videoInputs, audioOutputs });
     } catch (err) {
       console.warn('[Media] تعذر جلب قائمة الأجهزة:', err);
     }
@@ -331,6 +333,10 @@ export function useMediaStream() {
   const switchDevice = useCallback(async (kind, deviceId, onTrackReplacedCallback) => {
     const stream = localStreamRef.current;
     try {
+      if (kind === 'audiooutput') {
+        setSelectedAudioOutput(deviceId);
+        return;
+      }
       if (kind === 'audioinput') {
         setSelectedAudioDevice(deviceId);
         const newStream = await navigator.mediaDevices.getUserMedia({
@@ -377,6 +383,16 @@ export function useMediaStream() {
     }
   }, [setupAudioAnalyser]);
 
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) return undefined;
+
+    mediaDevices.addEventListener('devicechange', refreshDevices);
+    return () => {
+      mediaDevices.removeEventListener('devicechange', refreshDevices);
+    };
+  }, [refreshDevices]);
+
   /**
    * 8. تنظيف الموارد
    */
@@ -403,6 +419,7 @@ export function useMediaStream() {
     devices,
     selectedAudioDevice,
     selectedVideoDevice,
+    selectedAudioOutput,
     mediaError,
     audioLevel,
     startMedia,

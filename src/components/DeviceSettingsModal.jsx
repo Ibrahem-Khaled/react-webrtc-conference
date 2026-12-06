@@ -18,10 +18,10 @@ export function DeviceSettingsModal({
   devices = { audioInputs: [], videoInputs: [], audioOutputs: [] },
   selectedAudioDevice,
   selectedVideoDevice,
+  selectedAudioOutput = '',
   onDeviceChange,
 }) {
   const { t } = useLanguage();
-  const [selectedAudioOutput, setSelectedAudioOutput] = useState('');
   const [isPlayingTestSound, setIsPlayingTestSound] = useState(false);
   const [micTestLevel, setMicTestLevel] = useState(0);
   const videoPreviewRef = useRef(null);
@@ -122,6 +122,9 @@ export function DeviceSettingsModal({
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
+      if (selectedAudioOutput && typeof ctx.setSinkId === 'function') {
+        ctx.setSinkId(selectedAudioOutput).catch(() => {});
+      }
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
@@ -272,7 +275,7 @@ export function DeviceSettingsModal({
                 </div>
                 <select
                   value={selectedAudioOutput || ''}
-                  onChange={(e) => setSelectedAudioOutput(e.target.value)}
+                  onChange={(e) => onDeviceChange && onDeviceChange('audiooutput', e.target.value)}
                 >
                   {audioOutputs.length === 0 ? (
                     <option value="">{t('devices.defaultSpeaker')}</option>

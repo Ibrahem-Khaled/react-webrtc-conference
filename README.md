@@ -28,10 +28,6 @@
   <img src="./docs/lamma-stats.jpg" alt="تشخيص اتصال WebRTC" width="70%" />
 </p>
 
-<p align="center">
-  <a href="./LAUNCH_KIT.md"><b>Launch kit &amp; social posts →</b></a>
-</p>
-
 ---
 
 ## 🌟 Key Features
@@ -82,26 +78,27 @@ sequenceDiagram
     participant STUN as STUN / TURN Server (Coturn)
 
     Note over PeerA,PeerB: 1. Room Discovery & Signaling
-    PeerA->>Sig: join_room (Room: #101)
-    Sig-->>PeerA: room_joined (peers: [PeerB])
-    Sig-->>PeerB: peer_joined (PeerA)
+    PeerA->>Sig: JOIN_ROOM (roomId, userName, roomConfig)
+    Sig-->>PeerA: ROOM_JOINED (peerId, hostPeerId, existingPeers)
+    Sig-->>PeerB: PEER_JOINED (PeerA)
 
     Note over PeerA,PeerB: 2. WebRTC Offer / Answer Exchange
     PeerA->>PeerA: Create RTCPeerConnection & SDP Offer
-    PeerA->>Sig: sdp_offer (to: PeerB)
-    Sig->>PeerB: sdp_offer (from: PeerA)
+    PeerA->>Sig: OFFER (targetPeerId: PeerB, sdp)
+    Sig->>PeerB: OFFER (fromPeerId: PeerA, sdp)
     PeerB->>PeerB: Set Remote SDP & Create SDP Answer
-    PeerB->>Sig: sdp_answer (to: PeerA)
-    Sig->>PeerA: sdp_answer (from: PeerB)
+    PeerB->>Sig: ANSWER (targetPeerId: PeerA, sdp)
+    Sig->>PeerA: ANSWER (fromPeerId: PeerB, sdp)
 
     Note over PeerA,PeerB: 3. ICE Candidate Trickle & NAT Traversal
     PeerA->>STUN: Discover Public IP / Ports
     PeerB->>STUN: Discover Public IP / Ports
-    PeerA->>Sig: ice_candidate -> PeerB
-    PeerB->>Sig: ice_candidate -> PeerA
+    PeerA->>Sig: ICE_CANDIDATE -> PeerB
+    PeerB->>Sig: ICE_CANDIDATE -> PeerA
 
-    Note over PeerA,PeerB: 4. Direct P2P Encrypted Media & Data Stream
-    PeerA<<-->>PeerB: SRTP (Audio/Video) & DataChannel (Whiteboard/Chat)
+    Note over PeerA,PeerB: 4. Media & Collaboration Channels
+    PeerA<<-->>PeerB: Direct P2P SRTP (Audio / Video / Screen Share)
+    PeerA<<-->>Sig: WebSocket Relay (Chat, Whiteboard Sync, Room State)
 ```
 
 ---
@@ -111,9 +108,9 @@ sequenceDiagram
 ```bash
 webrtc-call/
 ├── server/
-│   └── index.js                   # Node.js WebSocket Signaling Server + Health Check
+│   ├── index.js                   # Node.js WebSocket Signaling Server + Health Check
+│   └── index.test.js              # Node test suite (validation, rate limit, host handover)
 ├── src/
-│   ├── assets/                    # Static assets & icons
 │   ├── components/
 │   │   ├── Whiteboard/
 │   │   │   ├── Whiteboard.jsx     # Multi-user vector canvas with cursor sync
@@ -148,9 +145,13 @@ webrtc-call/
 │   ├── index.css                  # Lamma design system, themes & responsive layout
 │   └── main.jsx                   # React 19 entry point
 ├── docs/
-│   └── lamma-lobby.jpg            # UI screenshot
+│   ├── lamma-lobby.jpg            # Lobby UI screenshot
+│   ├── lamma-call.jpg             # Video call grid screenshot
+│   ├── lamma-chat.jpg             # Chat & presence panel screenshot
+│   ├── lamma-whiteboard.jpg       # Collaborative whiteboard screenshot
+│   ├── lamma-settings.jpg         # Audio/video settings modal screenshot
+│   └── lamma-stats.jpg            # WebRTC live diagnostics modal screenshot
 ├── COTURN_AND_DEPLOYMENT_GUIDE.md # Production Coturn TURN setup guide
-├── LAUNCH_KIT.md                  # Ready-to-post X, LinkedIn & Facebook copy
 ├── LICENSE
 ├── package.json
 └── vite.config.js
@@ -169,8 +170,8 @@ Clone the repository and install dependencies:
 
 ```bash
 # Clone the repository
-git clone https://github.com/YOUR_USERNAME/lamma.git
-cd lamma
+git clone https://github.com/Ibrahem-Khaled/react-webrtc-conference.git
+cd react-webrtc-conference
 
 # Install dependencies
 npm install
@@ -196,14 +197,21 @@ npm run dev
 
 ## ⚙️ Environment Variables
 
-Create a `.env.local` file in the root directory if you need to point the client to a remote signaling server or custom STUN/TURN relay:
+Create a `.env.local` file in the root directory if you need to point the client to a remote signaling server:
 
 ```env
-# URL for the WebSocket Signaling Server
+# URL for the WebSocket Signaling Server (client)
 VITE_SIGNALING_SERVER=ws://localhost:3001
+```
 
-# (Optional) Public STUN/TURN Server URL
-VITE_STUN_SERVER=stun:stun.l.google.com:19302
+Optional environment variables for `server/index.js` in production:
+
+```env
+# HTTP / WebSocket listening port (default: 3001)
+PORT=3001
+
+# Comma-separated list of allowed WebSocket/CORS origins (optional; defaults to open in dev)
+ALLOWED_ORIGINS=https://your-domain.com
 ```
 
 ---

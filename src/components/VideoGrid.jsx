@@ -32,7 +32,6 @@ export function VideoGrid({
   const hostPeer =
     (hostPeerId && remotePeers[hostPeerId]) ||
     peerList.find((p) => p.isHost) ||
-    peerList[0] ||
     null;
 
   let spotlightParticipant = null;

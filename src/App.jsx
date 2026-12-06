@@ -26,8 +26,14 @@ import './index.css';
  * مشغل صوت مركزي ودائم لكل مشارك عن بُعد لضمان عدم انقطاع صوت المشرف أو الزملاء
  * عند إغلاق الكاميرا أو التبديل بين وضع التركيز والسبورة والشبكة.
  */
-function RemotePeerAudio({ stream }) {
+function RemotePeerAudio({ stream, sinkId }) {
   const audioRef = useRef(null);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+    if (!audioEl || !sinkId || typeof audioEl.setSinkId !== 'function') return;
+    audioEl.setSinkId(sinkId).catch(() => {});
+  }, [sinkId]);
 
   useEffect(() => {
     const audioEl = audioRef.current;
@@ -103,6 +109,7 @@ function App() {
     devices,
     selectedAudioDevice,
     selectedVideoDevice,
+    selectedAudioOutput,
     mediaError,
     audioLevel,
     startMedia,
@@ -364,7 +371,13 @@ function App() {
         <div className={`call-screen-container ${isChatOpen ? 'has-side-sheet' : ''}`}>
           {/* طبقة الصوت المركزية الدائمة لجميع الأطراف البعيدة (بما في ذلك المشرف) */}
           {Object.values(remotePeers).map((peer) =>
-            peer.stream ? <RemotePeerAudio key={peer.peerId} stream={peer.stream} /> : null
+            peer.stream ? (
+              <RemotePeerAudio
+                key={peer.peerId}
+                stream={peer.stream}
+                sinkId={selectedAudioOutput}
+              />
+            ) : null
           )}
 
           {/* شريط المسرح العلوي المطور */}
@@ -545,6 +558,7 @@ function App() {
         devices={devices}
         selectedAudioDevice={selectedAudioDevice}
         selectedVideoDevice={selectedVideoDevice}
+        selectedAudioOutput={selectedAudioOutput}
         onDeviceChange={handleDeviceChange}
       />
     </div>

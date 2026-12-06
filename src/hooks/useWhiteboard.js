@@ -60,22 +60,41 @@ export function useWhiteboard({
   // مؤشرات الليزر الحية للمشتركين
   const [remoteCursors, setRemoteCursors] = useState({});
   const laserTrailsRef = useRef([]); // { x, y, timestamp, color, userName, peerId }
+  const lastCursorSentAtRef = useRef(0);
+  const lastCursorDrawingRef = useRef(false);
+  const stickyBroadcastTimersRef = useRef(new Map());
+
+  useEffect(() => {
+    const timers = stickyBroadcastTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   /**
-   * إرسال حركة مؤشر الفأرة / الليزر
+   * إرسال حركة مؤشر الفأرة / الليزر (مع Throttling لتفادي إغراق الشبكة)
    */
   const broadcastCursor = useCallback((nx, ny, isDrawing) => {
-    if (sendWhiteboardCursor) {
-      sendWhiteboardCursor({
-        x: nx,
-        y: ny,
-        userName,
-        tool: activeTool,
-        isLaser: activeTool === 'laser',
-        isDrawing,
-        color: selectedColor,
-      });
+    if (!sendWhiteboardCursor) return;
+
+    const now = performance.now();
+    const drawingStateChanged = lastCursorDrawingRef.current !== isDrawing;
+    if (!drawingStateChanged && now - lastCursorSentAtRef.current < 33) {
+      return;
     }
+
+    lastCursorSentAtRef.current = now;
+    lastCursorDrawingRef.current = isDrawing;
+    sendWhiteboardCursor({
+      x: nx,
+      y: ny,
+      userName,
+      tool: activeTool,
+      isLaser: activeTool === 'laser',
+      isDrawing,
+      color: selectedColor,
+    });
   }, [sendWhiteboardCursor, userName, activeTool, selectedColor]);
 
   /**
@@ -366,21 +385,35 @@ export function useWhiteboard({
   }, [selectedColor, strokeWidth, sendWhiteboardDraw]);
 
   /**
-   * تحديث بطاقة ملاحظة لاصقة
+   * تحديث بطاقة ملاحظة لاصقة (تحديث محلي فوري مع Debounce للبث عبر الشبكة)
    */
   const updateStickyNote = useCallback((id, updates) => {
+    let updatedElement = null;
     setElements((prev) =>
       prev.map((el) => {
         if (el.id === id) {
-          const updated = { ...el, ...updates };
-          if (sendWhiteboardDraw) {
-            sendWhiteboardDraw({ type: 'UPDATE_STICKY', element: updated });
-          }
-          return updated;
+          updatedElement = { ...el, ...updates };
+          return updatedElement;
         }
         return el;
       })
     );
+
+    if (!sendWhiteboardDraw) return;
+    const existingTimer = stickyBroadcastTimersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+
+    const timerId = setTimeout(() => {
+      stickyBroadcastTimersRef.current.delete(id);
+      const latest = elementsRef.current.find((el) => el.id === id) || updatedElement;
+      if (latest) {
+        sendWhiteboardDraw({ type: 'UPDATE_STICKY', element: latest });
+      }
+    }, 180);
+
+    stickyBroadcastTimersRef.current.set(id, timerId);
   }, [sendWhiteboardDraw]);
 
   /**
