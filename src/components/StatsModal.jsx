@@ -1,129 +1,118 @@
 import React from 'react';
-import { Activity, X, Wifi, ShieldCheck, Zap, Layers } from 'lucide-react';
+import { Activity, X, ShieldCheck, Radio } from 'lucide-react';
+import { useLanguage } from '../i18n/useLanguage';
 
 export function StatsModal({ isOpen, onClose, statsMap, remotePeers, myPeerId, roomId }) {
+  const { t } = useLanguage();
   if (!isOpen) return null;
 
   const peerCount = Object.keys(remotePeers).length;
+  const peerEntries = Object.entries(remotePeers);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="modal-title-group">
-            <div className="modal-icon-badge">
-              <Activity size={22} className="text-cyan-400" />
-            </div>
-            <div>
-              <h3 className="modal-title">تشخيص اتصال WebRTC المباشر</h3>
-              <p className="modal-subtitle">إحصائيات الشبكة ومعدل التأخير والجودة P2P</p>
-            </div>
+      <section
+        className="modal-sheet modal-sheet--stats"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stats-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="modal-head">
+          <div>
+            <span className="eyebrow">
+              <Activity size={13} />
+              {t('stats.eyebrow')}
+            </span>
+            <h2 id="stats-title">{t('stats.title')}</h2>
+            <p>{t('stats.subtitle')}</p>
           </div>
-          <button className="modal-close-btn" onClick={onClose}>
-            <X size={20} />
+          <button type="button" className="round-button" onClick={onClose} aria-label={t('common.close')}>
+            <X size={18} />
           </button>
+        </header>
+
+        <div className="stats-overview">
+          <div className="stat-block">
+            <span>{t('stats.room')}</span>
+            <strong className="is-mono">{roomId || '—'}</strong>
+            <small>{t('stats.sessionId')}</small>
+          </div>
+          <div className="stat-block">
+            <span>{t('stats.mode')}</span>
+            <strong>
+              <ShieldCheck size={16} />
+              P2P Mesh
+            </strong>
+            <small>{t('stats.directEncrypted')}</small>
+          </div>
+          <div className="stat-block">
+            <span>{t('stats.people')}</span>
+            <strong>{peerCount + 1}</strong>
+            <small>{t('stats.remoteConnections', { count: peerCount })}</small>
+          </div>
         </div>
 
-        <div className="modal-body">
-          {/* شريط الملخص */}
-          <div className="stats-summary-grid">
-            <div className="stat-card">
-              <div className="stat-card-label">
-                <ShieldCheck size={16} />
-                <span>البروتوكول المعماري</span>
-              </div>
-              <div className="stat-card-value text-emerald-400">P2P Mesh (Native)</div>
-              <div className="stat-card-desc">مشفر بالكامل بدون سيرفر وسيط</div>
-            </div>
+        <div className="stats-peer-id">
+          <Radio size={14} />
+          <span>{t('stats.localPeerId')}</span>
+          <code>{myPeerId || t('stats.connecting')}</code>
+        </div>
 
-            <div className="stat-card">
-              <div className="stat-card-label">
-                <Layers size={16} />
-                <span>المشتركون النشطون</span>
-              </div>
-              <div className="stat-card-value text-cyan-400">{peerCount + 1} أفراد</div>
-              <div className="stat-card-desc">معرف الغرفة: {roomId}</div>
-            </div>
+        <div className="modal-section-head">
+          <h3>{t('stats.participants')}</h3>
+          <span>{peerCount}</span>
+        </div>
 
-            <div className="stat-card">
-              <div className="stat-card-label">
-                <Zap size={16} />
-                <span>معرف المتصل (Local Peer)</span>
-              </div>
-              <div className="stat-card-value text-violet-400 font-mono text-sm">
-                {myPeerId || 'جاري الاتصال...'}
-              </div>
-              <div className="stat-card-desc">سيرفر الإشارات: WebSocket (ws)</div>
-            </div>
+        {peerCount === 0 ? (
+          <div className="modal-empty">
+            <p>{t('stats.empty')}</p>
           </div>
-
-          {/* تفاصيل كل طرف متصل */}
-          <div className="peer-stats-section">
-            <h4 className="section-title">
-              <Wifi size={18} />
-              <span>جودة الاتصالات مع الأطراف البعيدة (Remote Peers)</span>
-            </h4>
-
-            {peerCount === 0 ? (
-              <div className="empty-stats-placeholder">
-                <p>بانتظار انضمام مشتركين آخرين لعرض إحصائيات الاتصال المباشر بين الأجهزة.</p>
-              </div>
-            ) : (
-              <div className="peer-stats-list">
-                {Object.entries(remotePeers).map(([peerId, peer]) => {
-                  const stat = statsMap[peerId] || {
-                    rtt: 24,
-                    packetsLost: 0,
-                    resolution: '720p HD',
-                    fps: 30,
-                  };
-
-                  return (
-                    <div key={peerId} className="peer-stat-row">
-                      <div className="peer-stat-info">
-                        <span className="peer-stat-name">{peer.userName}</span>
-                        <span className="peer-stat-id font-mono">{peerId}</span>
-                      </div>
-
-                      <div className="peer-metrics-pills">
-                        <div className="metric-pill">
-                          <span className="metric-label">التأخير (RTT):</span>
-                          <span className={`metric-value ${stat.rtt < 80 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                            {stat.rtt} ms
-                          </span>
-                        </div>
-
-                        <div className="metric-pill">
-                          <span className="metric-label">الدقة:</span>
-                          <span className="metric-value text-cyan-400">{stat.resolution}</span>
-                        </div>
-
-                        <div className="metric-pill">
-                          <span className="metric-label">الفريمات:</span>
-                          <span className="metric-value text-violet-400">{stat.fps} fps</span>
-                        </div>
-
-                        <div className="metric-pill">
-                          <span className="metric-label">الحزم المفقودة:</span>
-                          <span className={`metric-value ${stat.packetsLost === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {stat.packetsLost} pkts
-                          </span>
-                        </div>
-                      </div>
+        ) : (
+          <div className="peer-list">
+            {peerEntries.map(([peerId, peer]) => {
+              const stat = statsMap[peerId] || {};
+              return (
+                <div key={peerId} className="peer-row">
+                  <div className="peer-row__head">
+                    <strong>{peer.userName || t('common.participant')}</strong>
+                    <code>{peerId}</code>
+                  </div>
+                  <div className="peer-row__metrics">
+                    <div>
+                      <span>{t('stats.latency')}</span>
+                      <strong className={stat.rtt != null && stat.rtt > 120 ? 'is-warn' : ''}>
+                        {stat.rtt != null ? `${stat.rtt} ms` : '—'}
+                      </strong>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <div>
+                      <span>{t('stats.resolution')}</span>
+                      <strong>{stat.resolution || '—'}</strong>
+                    </div>
+                    <div>
+                      <span>{t('stats.fps')}</span>
+                      <strong>{stat.fps != null ? `${stat.fps} fps` : '—'}</strong>
+                    </div>
+                    <div>
+                      <span>{t('stats.packetsLost')}</span>
+                      <strong className={stat.packetsLost > 0 ? 'is-warn' : ''}>
+                        {stat.packetsLost != null ? stat.packetsLost : '—'}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        )}
 
-        <div className="modal-footer">
-          <button className="btn btn-secondary" onClick={onClose}>
-            إغلاق النافذة
+        <footer className="modal-foot">
+          <span>{t('stats.note')}</span>
+          <button type="button" className="text-button" onClick={onClose}>
+            {t('common.close')}
           </button>
-        </div>
-      </div>
+        </footer>
+      </section>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   PenTool,
   Highlighter,
@@ -22,8 +22,11 @@ import {
   Columns2,
   X,
   Palette,
+  Monitor,
+  MonitorOff,
 } from 'lucide-react';
 import { WHITEBOARD_COLORS, STROKE_WIDTHS } from '../../hooks/useWhiteboard';
+import { useLanguage } from '../../i18n/useLanguage';
 
 export function WhiteboardToolbar({
   activeTool,
@@ -47,22 +50,60 @@ export function WhiteboardToolbar({
   layoutMode,
   onToggleLayoutMode,
   onClose,
+  isAnnotatingScreen,
+  onToggleScreenAnnotation,
+  hasActiveScreenShare,
 }) {
+  const { t } = useLanguage();
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showShapesMenu, setShowShapesMenu] = useState(false);
+  const toolbarRef = useRef(null);
+
+  // إغلاق القوائم المنبثقة عند النقر خارج شريط الأدوات
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target)) {
+        setShowColorPicker(false);
+        setShowShapesMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const shapes = [
-    { id: 'line', label: 'خط مستقيم', icon: <Minus size={18} /> },
-    { id: 'arrow', label: 'سهم توجيهي', icon: <ArrowUpRight size={18} /> },
-    { id: 'rect', label: 'مستطيل', icon: <Square size={18} /> },
-    { id: 'circle', label: 'دائرة', icon: <Circle size={18} /> },
+    { id: 'line', label: t('whiteboard.line'), icon: <Minus size={17} /> },
+    { id: 'arrow', label: t('whiteboard.arrow'), icon: <ArrowUpRight size={17} /> },
+    { id: 'rect', label: t('whiteboard.rect'), icon: <Square size={17} /> },
+    { id: 'circle', label: t('whiteboard.circle'), icon: <Circle size={17} /> },
   ];
 
   const isShapeActive = shapes.some((s) => s.id === activeTool);
   const activeShape = shapes.find((s) => s.id === activeTool);
 
+  const strokeLabel = (value) => {
+    if (value === 2) return t('whiteboard.strokeThin');
+    if (value === 4) return t('whiteboard.strokeMedium');
+    if (value === 8) return t('whiteboard.strokeBold');
+    return t('whiteboard.strokeHeavy');
+  };
+
+  const gridLabel =
+    gridPattern === 'dots'
+      ? t('whiteboard.gridDots')
+      : gridPattern === 'grid'
+        ? t('whiteboard.gridLines')
+        : t('whiteboard.gridBlank');
+
+  const backgroundLabel =
+    canvasBgTheme === 'auto'
+      ? t('whiteboard.bgAuto')
+      : canvasBgTheme === 'dark'
+        ? t('whiteboard.bgDark')
+        : t('whiteboard.bgLight');
+
   return (
-    <div className="whiteboard-toolbar-container">
+    <div className="whiteboard-toolbar-container" ref={toolbarRef}>
       <div className="whiteboard-toolbar">
         {/* أزرار أدوات الرسم الرئيسية */}
         <div className="wb-tool-group">
@@ -71,10 +112,10 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn ${activeTool === 'pen' ? 'active' : ''}`}
             onClick={() => setActiveTool('pen')}
-            title="قلم حر فائق النعومة (P)"
+            title={`${t('whiteboard.pen')} (P)`}
           >
-            <PenTool size={18} />
-            <span className="wb-tooltip">القلم</span>
+            <PenTool size={17} />
+            <span className="wb-tooltip">{t('whiteboard.pen')}</span>
           </button>
 
           {/* قلم التمييز (Highlighter) */}
@@ -82,10 +123,10 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn ${activeTool === 'highlighter' ? 'active' : ''}`}
             onClick={() => setActiveTool('highlighter')}
-            title="قلم تمييز شفاف مضيء (H)"
+            title={`${t('whiteboard.highlighter')} (H)`}
           >
-            <Highlighter size={18} />
-            <span className="wb-tooltip">قلم تمييز</span>
+            <Highlighter size={17} />
+            <span className="wb-tooltip">{t('whiteboard.highlighter')}</span>
           </button>
 
           {/* الممحاة */}
@@ -93,10 +134,10 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn ${activeTool === 'eraser' ? 'active' : ''}`}
             onClick={() => setActiveTool('eraser')}
-            title="ممحاة ذكية (E)"
+            title={`${t('whiteboard.eraser')} (E)`}
           >
-            <Eraser size={18} />
-            <span className="wb-tooltip">ممحاة</span>
+            <Eraser size={17} />
+            <span className="wb-tooltip">{t('whiteboard.eraser')}</span>
           </button>
 
           {/* قائمة الأشكال الهندسية */}
@@ -104,12 +145,15 @@ export function WhiteboardToolbar({
             <button
               type="button"
               className={`wb-tool-btn ${isShapeActive ? 'active' : ''}`}
-              onClick={() => setShowShapesMenu((prev) => !prev)}
-              title="الأشكال الهندسية والأسهم"
+              onClick={() => {
+                setShowShapesMenu((prev) => !prev);
+                setShowColorPicker(false);
+              }}
+              title={t('whiteboard.shapes')}
             >
-              {isShapeActive ? activeShape.icon : <Square size={18} />}
-              <ChevronDown size={12} className="wb-dropdown-arrow" />
-              <span className="wb-tooltip">الأشكال الهندسية</span>
+              {isShapeActive ? activeShape.icon : <Square size={17} />}
+              <ChevronDown size={11} className="wb-dropdown-arrow" />
+              <span className="wb-tooltip">{t('whiteboard.shapes')}</span>
             </button>
 
             {showShapesMenu && (
@@ -135,7 +179,7 @@ export function WhiteboardToolbar({
                     checked={isFilled}
                     onChange={(e) => setIsFilled(e.target.checked)}
                   />
-                  <span>تعبئة الشكل بالألوان</span>
+                  <span>{t('whiteboard.fillShape')}</span>
                 </label>
               </div>
             )}
@@ -146,10 +190,10 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn ${activeTool === 'text' ? 'active' : ''}`}
             onClick={() => setActiveTool('text')}
-            title="إضافة نص توضيحي (T)"
+            title={`${t('whiteboard.text')} (T)`}
           >
-            <Type size={18} />
-            <span className="wb-tooltip">نص</span>
+            <Type size={17} />
+            <span className="wb-tooltip">{t('whiteboard.text')}</span>
           </button>
 
           {/* الملاحظات اللاصقة */}
@@ -157,10 +201,10 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn ${activeTool === 'sticky' ? 'active' : ''}`}
             onClick={() => setActiveTool('sticky')}
-            title="بطاقة ملاحظة لاصقة (N)"
+            title={`${t('whiteboard.sticky')} (N)`}
           >
-            <StickyNote size={18} />
-            <span className="wb-tooltip">ملاحظة لاصقة</span>
+            <StickyNote size={17} />
+            <span className="wb-tooltip">{t('whiteboard.sticky')}</span>
           </button>
 
           {/* مؤشر الليزر التفاعلي */}
@@ -168,10 +212,37 @@ export function WhiteboardToolbar({
             type="button"
             className={`wb-tool-btn wb-laser-btn ${activeTool === 'laser' ? 'active' : ''}`}
             onClick={() => setActiveTool('laser')}
-            title="مؤشر ليزري مضيء للعروض التقديمية (L)"
+            title={`${t('whiteboard.laser')} (L)`}
           >
-            <Zap size={18} />
-            <span className="wb-tooltip">مؤشر ليزري للعرض</span>
+            <Zap size={17} />
+            <span className="wb-tooltip">{t('whiteboard.laser')}</span>
+          </button>
+        </div>
+
+        <div className="wb-divider" />
+
+        {/* ميزة الرسم على مشاركة الشاشة (Screen Annotation) */}
+        <div className="wb-tool-group">
+          <button
+            type="button"
+            className={`wb-tool-btn ${isAnnotatingScreen ? 'active-annotation' : ''}`}
+            onClick={onToggleScreenAnnotation}
+            title={
+              isAnnotatingScreen
+                ? t('whiteboard.stopAnnotation')
+                : hasActiveScreenShare
+                  ? t('whiteboard.annotateScreen')
+                  : t('whiteboard.noShare')
+            }
+          >
+            {isAnnotatingScreen ? (
+              <MonitorOff size={17} className="text-rose-400" />
+            ) : (
+              <Monitor size={17} className={hasActiveScreenShare ? 'text-amber-400' : ''} />
+            )}
+            <span className="wb-tooltip">
+              {isAnnotatingScreen ? t('whiteboard.stopAnnotation') : t('whiteboard.annotateScreen')}
+            </span>
           </button>
         </div>
 
@@ -185,10 +256,13 @@ export function WhiteboardToolbar({
               type="button"
               className="wb-color-btn"
               style={{ backgroundColor: selectedColor }}
-              onClick={() => setShowColorPicker((prev) => !prev)}
-              title="اختيار اللون"
+              onClick={() => {
+                setShowColorPicker((prev) => !prev);
+                setShowShapesMenu(false);
+              }}
+              title={t('whiteboard.color')}
             >
-              <span className="sr-only">اختر اللون</span>
+              <span className="sr-only">{t('whiteboard.color')}</span>
             </button>
 
             {showColorPicker && (
@@ -209,7 +283,7 @@ export function WhiteboardToolbar({
                 </div>
                 <div className="wb-custom-color-row">
                   <Palette size={14} />
-                  <span>لون مخصص:</span>
+                  <span>{t('whiteboard.customColor')}</span>
                   <input
                     type="color"
                     value={selectedColor}
@@ -229,7 +303,7 @@ export function WhiteboardToolbar({
                 type="button"
                 className={`wb-stroke-btn ${strokeWidth === sw.value ? 'active' : ''}`}
                 onClick={() => setStrokeWidth(sw.value)}
-                title={sw.label}
+                title={strokeLabel(sw.value)}
               >
                 <span
                   className="wb-stroke-dot"
@@ -249,10 +323,10 @@ export function WhiteboardToolbar({
             className="wb-tool-btn"
             onClick={onUndo}
             disabled={!canUndo}
-            title="تراجع (Ctrl+Z)"
+            title={`${t('whiteboard.undo')} (Ctrl+Z)`}
           >
-            <Undo2 size={17} />
-            <span className="wb-tooltip">تراجع</span>
+            <Undo2 size={16} />
+            <span className="wb-tooltip">{t('whiteboard.undo')}</span>
           </button>
 
           <button
@@ -260,47 +334,51 @@ export function WhiteboardToolbar({
             className="wb-tool-btn"
             onClick={onRedo}
             disabled={!canRedo}
-            title="إعادة (Ctrl+Y)"
+            title={`${t('whiteboard.redo')} (Ctrl+Y)`}
           >
-            <Redo2 size={17} />
-            <span className="wb-tooltip">إعادة</span>
+            <Redo2 size={16} />
+            <span className="wb-tooltip">{t('whiteboard.redo')}</span>
           </button>
 
           {/* تبديل الشبكة */}
-          <button
-            type="button"
-            className={`wb-tool-btn ${gridPattern !== 'blank' ? 'active-subtle' : ''}`}
-            onClick={() => {
-              setGridPattern((prev) => (prev === 'dots' ? 'grid' : prev === 'grid' ? 'blank' : 'dots'));
-            }}
-            title={`نمط الشبكة: ${gridPattern === 'dots' ? 'نقاط' : gridPattern === 'grid' ? 'مربعات' : 'فارغ'}`}
-          >
-            <Grid size={17} />
-            <span className="wb-tooltip">تبديل الشبكة</span>
-          </button>
+          {!isAnnotatingScreen && (
+            <button
+              type="button"
+              className={`wb-tool-btn ${gridPattern !== 'blank' ? 'active-subtle' : ''}`}
+              onClick={() => {
+                setGridPattern((prev) => (prev === 'dots' ? 'grid' : prev === 'grid' ? 'blank' : 'dots'));
+              }}
+              title={`${t('whiteboard.grid')}: ${gridLabel}`}
+            >
+              <Grid size={16} />
+              <span className="wb-tooltip">{t('whiteboard.grid')}</span>
+            </button>
+          )}
 
           {/* تبديل خلفية اللوحة */}
-          <button
-            type="button"
-            className={`wb-tool-btn ${canvasBgTheme !== 'auto' ? 'active-subtle' : ''}`}
-            onClick={() => {
-              setCanvasBgTheme((prev) => (prev === 'auto' ? 'dark' : prev === 'dark' ? 'light' : 'auto'));
-            }}
-            title={`خلفية اللوحة: ${canvasBgTheme === 'auto' ? 'تلقائي' : canvasBgTheme === 'dark' ? 'داكنة' : 'فاتحة'}`}
-          >
-            {canvasBgTheme === 'dark' ? <Moon size={17} className="text-violet-400" /> : <Sun size={17} className="text-amber-400" />}
-            <span className="wb-tooltip">خلفية اللوحة</span>
-          </button>
+          {!isAnnotatingScreen && (
+            <button
+              type="button"
+              className={`wb-tool-btn ${canvasBgTheme !== 'auto' ? 'active-subtle' : ''}`}
+              onClick={() => {
+                setCanvasBgTheme((prev) => (prev === 'auto' ? 'dark' : prev === 'dark' ? 'light' : 'auto'));
+              }}
+              title={`${t('whiteboard.background')}: ${backgroundLabel}`}
+            >
+              {canvasBgTheme === 'dark' ? <Moon size={16} className="text-violet-400" /> : <Sun size={16} className="text-amber-400" />}
+              <span className="wb-tooltip">{t('whiteboard.background')}</span>
+            </button>
+          )}
 
           {/* مسح اللوحة */}
           <button
             type="button"
             className="wb-tool-btn wb-btn-danger"
             onClick={onClear}
-            title="مسح السبورة بالكامل"
+            title={t('whiteboard.clear')}
           >
-            <Trash2 size={17} />
-            <span className="wb-tooltip">مسح الكل</span>
+            <Trash2 size={16} />
+            <span className="wb-tooltip">{t('whiteboard.clear')}</span>
           </button>
 
           {/* تصدير كصورة */}
@@ -308,10 +386,10 @@ export function WhiteboardToolbar({
             type="button"
             className="wb-tool-btn"
             onClick={onExport}
-            title="تصدير كصورة PNG عالية الدقة"
+            title={t('whiteboard.export')}
           >
-            <Download size={17} />
-            <span className="wb-tooltip">تصدير PNG</span>
+            <Download size={16} />
+            <span className="wb-tooltip">{t('whiteboard.export')}</span>
           </button>
         </div>
 
@@ -323,11 +401,11 @@ export function WhiteboardToolbar({
             type="button"
             className="wb-tool-btn"
             onClick={onToggleLayoutMode}
-            title={layoutMode === 'stage' ? 'تقسيم الشاشة مع الفيديو (Split View)' : 'عرض السبورة بالكامل (Stage)'}
+            title={layoutMode === 'stage' ? t('whiteboard.split') : t('whiteboard.full')}
           >
-            {layoutMode === 'stage' ? <Columns2 size={17} /> : <Maximize2 size={17} />}
+            {layoutMode === 'stage' ? <Columns2 size={16} /> : <Maximize2 size={16} />}
             <span className="wb-tooltip">
-              {layoutMode === 'stage' ? 'شاشة مقسومة' : 'شاشة كاملة'}
+              {layoutMode === 'stage' ? t('whiteboard.split') : t('whiteboard.full')}
             </span>
           </button>
 
@@ -335,10 +413,10 @@ export function WhiteboardToolbar({
             type="button"
             className="wb-tool-btn wb-btn-close"
             onClick={onClose}
-            title="إغلاق السبورة الذكية"
+            title={t('whiteboard.close')}
           >
-            <X size={18} />
-            <span className="wb-tooltip">إغلاق السبورة</span>
+            <X size={17} />
+            <span className="wb-tooltip">{t('whiteboard.close')}</span>
           </button>
         </div>
       </div>

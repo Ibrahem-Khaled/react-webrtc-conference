@@ -45,7 +45,7 @@ export function useWhiteboard({
   const [elements, setElements] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
   const [activeTool, setActiveTool] = useState('pen'); // 'pen' | 'highlighter' | 'eraser' | 'line' | 'arrow' | 'rect' | 'circle' | 'text' | 'laser' | 'sticky'
-  const [selectedColor, setSelectedColor] = useState('#06b6d4');
+  const [selectedColor, setSelectedColor] = useState('#ff633e');
   const [strokeWidth, setStrokeWidth] = useState(4);
   const [isFilled, setIsFilled] = useState(false);
   const [gridPattern, setGridPattern] = useState('dots'); // 'dots' | 'grid' | 'blank'
@@ -440,7 +440,7 @@ export function useWhiteboard({
   /**
    * تصدير محتوى السبورة كصورة PNG عالية الدقة
    */
-  const exportAsImage = useCallback((canvasElement, isDarkMode = false) => {
+  const exportAsImage = useCallback((canvasElement, isDarkMode = false, locale = 'en-US') => {
     if (!canvasElement) return;
 
     // إنشاء كانفاس للتصدير بدقة ثابتة عالية (1920x1080)
@@ -450,7 +450,7 @@ export function useWhiteboard({
     const ctx = exportCanvas.getContext('2d');
 
     // رسم الخلفية
-    ctx.fillStyle = isDarkMode ? '#0a0f1d' : '#ffffff';
+    ctx.fillStyle = isDarkMode ? '#0e0d0b' : '#f3eee4';
     ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
 
     // رسم المحتوى الحالي
@@ -458,8 +458,12 @@ export function useWhiteboard({
 
     // إضافة علامة مائية صغيرة أنيقة
     ctx.fillStyle = isDarkMode ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.4)';
-    ctx.font = '14px Cairo, sans-serif';
-    ctx.fillText('WebRTC Smart Whiteboard • ' + new Date().toLocaleDateString('ar-EG'), 24, exportCanvas.height - 24);
+    ctx.font = '14px Alexandria, sans-serif';
+    ctx.fillText(
+      'Lamma · WebRTC whiteboard · ' + new Date().toLocaleDateString(locale),
+      24,
+      exportCanvas.height - 24
+    );
 
     const link = document.createElement('a');
     link.download = `whiteboard-${Date.now()}.png`;

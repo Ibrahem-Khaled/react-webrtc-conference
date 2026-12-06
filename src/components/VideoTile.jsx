@@ -1,184 +1,189 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { MicOff, VideoOff, ScreenShare, Maximize2, Minimize2, VolumeX } from 'lucide-react';
+import React, { useRef, useEffect, useState } from 'react';
+import {
+  MicOff,
+  VideoOff,
+  Monitor,
+  Pin,
+  PinOff,
+  Maximize2,
+  Minimize2,
+  PenTool,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAudioLevel } from '../hooks/useAudioLevel';
+import { useLanguage } from '../i18n/useLanguage';
+import { getAvatarTone, getInitial } from '../utils/avatar';
 
 export function VideoTile({
   stream,
-  userName,
+  userName = '',
   isLocal = false,
   isAudioMuted = false,
   isVideoOff = false,
   isScreenSharing = false,
+  audioLevel = 0,
   stats,
   isPinned = false,
   onTogglePin,
+  onOpenAnnotation,
+  isHostTile = false,
 }) {
+  const { t } = useLanguage();
   const videoRef = useRef(null);
-  const audioRef = useRef(null);
-  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const containerRef = useRef(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // استخدام هوك قياس مستوى الصوت الخفيف الموفر للأداء
-  const { audioLevel, isSpeaking } = useAudioLevel(stream, isAudioMuted);
+  const { audioLevel: remoteAudioLevel } = useAudioLevel(!isLocal ? stream : null, isAudioMuted);
+  const effectiveAudioLevel = isLocal ? audioLevel : remoteAudioLevel;
 
-  // ربط الـ MediaStream وتحديثه فوراً عند تغيره
   useEffect(() => {
-    if (!stream) return;
-
-    if (videoRef.current) {
+    if (videoRef.current && stream && !isVideoOff) {
       if (videoRef.current.srcObject !== stream) {
         videoRef.current.srcObject = stream;
       }
-      const playPromise = videoRef.current.play();
-      if (playPromise !== undefined) {
-        playPromise.catch((err) => {
-          if (!isLocal && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
-            setAutoplayBlocked(true);
-          }
-        });
-      }
+      videoRef.current.play().catch(() => {});
     }
+  }, [stream, isVideoOff]);
 
-    // للمشتركين البعيدين: تشغيل الصوت
-    if (audioRef.current && !isLocal) {
-      if (audioRef.current.srcObject !== stream) {
-        audioRef.current.srcObject = stream;
-      }
-      const audioPromise = audioRef.current.play();
-      if (audioPromise !== undefined) {
-        audioPromise.catch((err) => {
-          if (err.name === 'NotAllowedError' || err.name === 'AbortError') {
-            setAutoplayBlocked(true);
-          }
-        });
-      }
-    }
-  }, [stream, isLocal]);
-
-  // دالة لتجاوز حظر المتصفح للصوت/الفيديو عند النقر
-  const handleEnableAudio = () => {
-    if (audioRef.current) {
-      audioRef.current.play().then(() => setAutoplayBlocked(false)).catch(() => {});
-    }
-    if (videoRef.current) {
-      videoRef.current.play().then(() => setAutoplayBlocked(false)).catch(() => {});
+  const toggleFullscreen = () => {
+    if (!containerRef.current) return;
+    if (!document.fullscreenElement) {
+      containerRef.current
+        .requestFullscreen()
+        .then(() => setIsFullscreen(true))
+        .catch(() => {});
+    } else {
+      document
+        .exitFullscreen()
+        .then(() => setIsFullscreen(false))
+        .catch(() => {});
     }
   };
 
-  return (
-    <div
-      className={`video-tile ${isPinned ? 'is-pinned' : ''} ${
-        isSpeaking ? 'is-speaking' : ''
-      }`}
-      style={{
-        '--speaker-glow-intensity': `${Math.min(25, 8 + audioLevel * 0.25)}px`,
-      }}
-    >
-      {/* مشغل الفيديو الفعلي */}
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted={isLocal} // كتم الفيديو المحلي لتفادي صدى الصوت
-        className={`video-element ${isVideoOff ? 'hidden' : ''} ${
-          isLocal && !isScreenSharing ? 'mirrored' : ''
-        }`}
-      />
+  useEffect(() => {
+    const handleFsChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
 
-      {/* مشغل صوت مخصص للمشتركين البعيدين */}
-      {!isLocal && (
-        <audio
-          ref={audioRef}
+  const isSpeaking = !isAudioMuted && effectiveAudioLevel > 15;
+  const displayName = userName || t('common.participant');
+  const tone = getAvatarTone(displayName);
+
+  let qualityText = null;
+  if (stats) {
+    if (stats.frameWidth && stats.frameHeight) {
+      qualityText = `${stats.frameHeight}p`;
+    } else if (stats.framesPerSecond) {
+      qualityText = `${stats.framesPerSecond}fps`;
+    }
+  }
+
+  return (
+    <article
+      ref={containerRef}
+      className={`video-tile ${isSpeaking ? 'is-speaking' : ''} ${isPinned ? 'is-pinned' : ''} ${
+        isScreenSharing ? 'is-sharing' : ''
+      }`}
+      aria-label={`${t('video.aria', { name: displayName })}${isLocal ? ` (${t('common.you')})` : ''}`}
+    >
+      {stream && !isVideoOff ? (
+        <video
+          ref={videoRef}
           autoPlay
           playsInline
+          muted
+          className={`video-tile__video ${isLocal && !isScreenSharing ? 'is-mirrored' : ''}`}
         />
-      )}
-
-      {/* تنبيه في حال حظر المتصفح تشغيل الصوت أو الفيديو تلقائياً */}
-      {autoplayBlocked && !isLocal && (
-        <div className="autoplay-blocked-banner" onClick={handleEnableAudio}>
-          <VolumeX size={18} className="text-amber-400" />
-          <span>اضغط هنا لتفعيل الصوت والفيديو</span>
-        </div>
-      )}
-
-      {/* واجهة بديلة عند إيقاف الكاميرا */}
-      {isVideoOff && (
-        <div className="video-off-placeholder">
-          <div className={`avatar-circle ${isSpeaking ? 'avatar-speaking' : ''}`}>
-            {isSpeaking && (
-              <>
-                <div className="avatar-pulse-ring ring-1" />
-                <div className="avatar-pulse-ring ring-2" />
-              </>
-            )}
-            <span className="avatar-letter">{userName ? userName.charAt(0).toUpperCase() : 'U'}</span>
+      ) : (
+        <div className="video-tile__fallback">
+          <div
+            className="tile-avatar"
+            style={{ background: tone.background, color: tone.foreground }}
+          >
+            <span>{getInitial(displayName)}</span>
+            <span className="tile-avatar__ring tile-avatar__ring--one" />
+            <span className="tile-avatar__ring tile-avatar__ring--two" />
           </div>
-          <p className="avatar-name">{userName} {isLocal ? '(أنت)' : ''}</p>
-          <span className="camera-off-pill">
-            <VideoOff size={14} />
-            <span>الكاميرا مغلقة</span>
-          </span>
         </div>
       )}
 
-      {/* شارات الحالة العلوية */}
-      <div className="tile-top-overlay">
-        <div className="tile-badges-left">
-          {isScreenSharing && (
-            <span className="badge badge-screen">
-              <ScreenShare size={14} />
-              <span>مشاركة الشاشة</span>
-            </span>
-          )}
+      <div className="video-tile__shade" aria-hidden="true" />
 
-          {stats && (
-            <span className="badge badge-stats">
-              {stats.rtt}ms • {stats.resolution}
-            </span>
-          )}
-        </div>
-
-        <div className="tile-actions-right">
-          {onTogglePin && (
+      <div className="video-tile__top">
+        {qualityText && <span className="tile-quality">{qualityText}</span>}
+        <span className="tile-spacer" />
+        <div className="tile-tools">
+          {isScreenSharing && onOpenAnnotation && (
             <button
-              className="tile-action-btn"
-              onClick={onTogglePin}
-              title={isPinned ? 'إلغاء التثبيت' : 'تثبيت في المنتصف'}
+              type="button"
+              className="tile-tool tile-tool--accent"
+              onClick={onOpenAnnotation}
+              title={t('video.drawOnScreen')}
+              aria-label={t('video.drawOnScreen')}
             >
-              {isPinned ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              <PenTool size={14} />
             </button>
           )}
-        </div>
-      </div>
-
-      {/* شريط الاسم وحالة المايك مع موازن الصوت التفاعلي */}
-      <div className="tile-bottom-overlay">
-        <div className={`user-label-group ${isSpeaking ? 'speaking-badge' : ''}`}>
-          {!isAudioMuted ? (
-            isSpeaking ? (
-              <div className="live-equalizer-bars">
-                <span className="eq-bar eq-1" />
-                <span className="eq-bar eq-2" />
-                <span className="eq-bar eq-3" />
-              </div>
-            ) : (
-              <span className="audio-dot" />
-            )
-          ) : (
-            <span className="mic-muted-mini-dot" />
+          {onTogglePin && (
+            <button
+              type="button"
+              className="tile-tool"
+              onClick={onTogglePin}
+              title={isPinned ? t('video.unpin') : t('video.pin')}
+              aria-label={isPinned ? t('video.unpin') : t('video.pin')}
+            >
+              {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
+            </button>
           )}
+          <button
+            type="button"
+            className="tile-tool"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? t('video.exitFullscreen') : t('video.fullscreen')}
+            aria-label={isFullscreen ? t('video.exitFullscreen') : t('video.fullscreen')}
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+        </div>
+      </div>
 
-          <span className="user-name-text">
-            {userName} {isLocal ? '(أنت)' : ''}
+      <div className="video-tile__bottom">
+        <div className="tile-identity">
+          <span className={`tile-voice ${isSpeaking ? 'is-live' : ''}`} aria-hidden="true">
+            <i />
+            <i />
+            <i />
           </span>
+          <span className="tile-name">
+            {displayName}
+            {isLocal && <em>{t('common.you')}</em>}
+          </span>
+          {isHostTile && (
+            <span className="tile-role" title={t('video.hostTitle')}>
+              <ShieldCheck size={12} />
+            </span>
+          )}
+          {isScreenSharing && (
+            <span className="tile-role tile-role--share" title={t('video.shareTitle')}>
+              <Monitor size={12} />
+            </span>
+          )}
         </div>
 
-        {isAudioMuted && (
-          <span className="mic-muted-badge" title="المايكروفون مكتوم">
-            <MicOff size={15} />
-          </span>
-        )}
+        <div className="tile-status">
+          {isAudioMuted && (
+            <span className="tile-status__item is-muted" title={t('video.micMuted')}>
+              <MicOff size={14} />
+            </span>
+          )}
+          {isVideoOff && (
+            <span className="tile-status__item" title={t('video.cameraOff')}>
+              <VideoOff size={14} />
+            </span>
+          )}
+        </div>
       </div>
-    </div>
+    </article>
   );
 }

@@ -15,9 +15,18 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { RTC_CONFIG, getSignalingServerUrl } from '../constants/webrtcConfig';
 
+export const DEFAULT_ROOM_CONFIG = {
+  isSupervised: false,
+  mandatoryCamera: false,
+  employeeFocusView: false,
+};
+
 export function useWebRTC(localStream, userName = 'Guest') {
   const [myPeerId, setMyPeerId] = useState(null);
   const [roomId, setRoomId] = useState(null);
+  const [isHost, setIsHost] = useState(false);
+  const [hostPeerId, setHostPeerId] = useState(null);
+  const [roomConfig, setRoomConfig] = useState(DEFAULT_ROOM_CONFIG);
   const [isConnectedToSignaling, setIsConnectedToSignaling] = useState(false);
   const [signalingError, setSignalingError] = useState(null);
   const [remotePeers, setRemotePeers] = useState({});
@@ -40,15 +49,31 @@ export function useWebRTC(localStream, userName = 'Guest') {
     if (localStream) {
       peerConnectionsRef.current.forEach((pc) => {
         localStream.getTracks().forEach((track) => {
-          const senders = pc.getSenders();
-          const sender = senders.find((s) => s.track && s.track.kind === track.kind);
-          if (sender) {
-            sender.replaceTrack(track).catch(() => {});
+          const transceiver = pc
+            .getTransceivers()
+            .find(
+              (t) =>
+                t.sender?.track?.kind === track.kind ||
+                t.receiver?.track?.kind === track.kind
+            );
+
+          if (transceiver && transceiver.sender) {
+            if (transceiver.direction === 'recvonly' || transceiver.direction === 'inactive') {
+              try {
+                transceiver.direction = 'sendrecv';
+              } catch {}
+            }
+            transceiver.sender.replaceTrack(track).catch(() => {});
           } else {
-            try {
-              pc.addTrack(track, localStream);
-            } catch {
-              // مسار مضاف بالفعل
+            const sender = pc.getSenders().find((s) => s.track && s.track.kind === track.kind);
+            if (sender) {
+              sender.replaceTrack(track).catch(() => {});
+            } else {
+              try {
+                pc.addTrack(track, localStream);
+              } catch {
+                // مسار مضاف بالفعل
+              }
             }
           }
         });
@@ -68,7 +93,7 @@ export function useWebRTC(localStream, userName = 'Guest') {
   /**
    * إنشاء وتجهيز اتصال RTCPeerConnection
    */
-  const createPeerConnection = useCallback((targetPeerId) => {
+  const createPeerConnection = useCallback((targetPeerId, isOfferer = true) => {
     // إغلاق أي اتصال قديم لنفس الـ peer إن وجد
     if (peerConnectionsRef.current.has(targetPeerId)) {
       try {
@@ -82,7 +107,7 @@ export function useWebRTC(localStream, userName = 'Guest') {
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
 
-    // إضافة المسارات المحلية المتاحة حالياً
+    // إضافة المسارات المحلية المتاحة حالياً (يربطها المتصفح تلقائياً عند التفاوض)
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((track) => {
         try {
@@ -93,19 +118,22 @@ export function useWebRTC(localStream, userName = 'Guest') {
       });
     }
 
-    // إضافة Transceivers لضمان استقبال الصوت والصورة دائماً
-    const hasAudioSender = pc.getSenders().some((s) => s.track && s.track.kind === 'audio');
-    const hasVideoSender = pc.getSenders().some((s) => s.track && s.track.kind === 'video');
+    // عند إنشاء Offer فقط: إضافة Transceivers لضمان وجود قنوات الصوت والصورة في الـ SDP
+    // (أما في حالة الـ Answerer فإن setRemoteDescription ينشئ الـ Transceivers المطابقة للـ Offer)
+    if (isOfferer) {
+      const hasAudioSender = pc.getSenders().some((s) => s.track && s.track.kind === 'audio');
+      const hasVideoSender = pc.getSenders().some((s) => s.track && s.track.kind === 'video');
 
-    if (!hasAudioSender) {
-      try {
-        pc.addTransceiver('audio', { direction: 'sendrecv' });
-      } catch {}
-    }
-    if (!hasVideoSender) {
-      try {
-        pc.addTransceiver('video', { direction: 'sendrecv' });
-      } catch {}
+      if (!hasAudioSender) {
+        try {
+          pc.addTransceiver('audio', { direction: 'sendrecv' });
+        } catch {}
+      }
+      if (!hasVideoSender) {
+        try {
+          pc.addTransceiver('video', { direction: 'sendrecv' });
+        } catch {}
+      }
     }
 
     // إرسال مرشحي الـ ICE فور اكتشافهم
@@ -184,113 +212,161 @@ export function useWebRTC(localStream, userName = 'Guest') {
   /**
    * الانضمام إلى الغرفة
    */
-  const joinRoom = useCallback((targetRoomId, userDisplayName) => {
-    setSignalingError(null);
-    const serverUrl = getSignalingServerUrl();
+  const joinRoom = useCallback(
+    (
+      targetRoomId,
+      userDisplayName,
+      initialRoomConfig = DEFAULT_ROOM_CONFIG,
+      initialStream = null,
+      initialMediaState = null
+    ) => {
+      if (initialStream) {
+        localStreamRef.current = initialStream;
+      }
 
-    if (wsRef.current) {
-      wsRef.current.close();
-    }
+      setSignalingError(null);
+      const serverUrl = getSignalingServerUrl();
 
-    console.log(`[Signaling] 🔌 الاتصال بسيرفر الإشارات: ${serverUrl}`);
-    const ws = new WebSocket(serverUrl);
-    wsRef.current = ws;
+      if (wsRef.current) {
+        wsRef.current.close();
+      }
 
-    ws.onopen = () => {
-      console.log(`[Signaling] ✅ تم الاتصال بسيرفر الإشارات بنجاح!`);
-      setIsConnectedToSignaling(true);
-      setRoomId(targetRoomId);
+      console.log(`[Signaling] 🔌 الاتصال بسيرفر الإشارات: ${serverUrl}`);
+      const ws = new WebSocket(serverUrl);
+      wsRef.current = ws;
 
-      ws.send(JSON.stringify({
-        type: 'JOIN_ROOM',
-        payload: {
-          roomId: targetRoomId,
-          userName: userDisplayName || userName,
-        },
-      }));
-    };
+      ws.onopen = () => {
+        console.log(`[Signaling] ✅ تم الاتصال بسيرفر الإشارات بنجاح!`);
+        setIsConnectedToSignaling(true);
+        setRoomId(targetRoomId);
 
-    ws.onmessage = async (event) => {
-      try {
-        const { type, payload } = JSON.parse(event.data);
+        ws.send(
+          JSON.stringify({
+            type: 'JOIN_ROOM',
+            payload: {
+              roomId: targetRoomId,
+              userName: userDisplayName || userName,
+              roomConfig: initialRoomConfig,
+            },
+          })
+        );
+      };
 
-        switch (type) {
-          // تأكيد الانضمام وقائمة الأعضاء
-          case 'ROOM_JOINED': {
-            setMyPeerId(payload.peerId);
-            console.log(`[Signaling] ✅ تم الانضمام. معرفي: ${payload.peerId}`);
+      ws.onmessage = async (event) => {
+        try {
+          const { type, payload } = JSON.parse(event.data);
 
-            const peersObj = {};
-            for (const p of payload.existingPeers) {
-              peerNamesRef.current.set(p.peerId, p.userName);
-              peersObj[p.peerId] = {
-                peerId: p.peerId,
-                userName: p.userName,
-                isAudioMuted: p.isAudioMuted,
-                isVideoOff: p.isVideoOff,
-                isScreenSharing: p.isScreenSharing,
-                stream: null,
-              };
-            }
-            setRemotePeers(peersObj);
-
-            // إرسال Offer لجميع الأعضاء الحاليين
-            for (const p of payload.existingPeers) {
-              try {
-                const pc = createPeerConnection(p.peerId);
-                const offer = await pc.createOffer({
-                  offerToReceiveAudio: true,
-                  offerToReceiveVideo: true,
-                });
-                await pc.setLocalDescription(offer);
-                sendSignalingMessage('OFFER', {
-                  targetPeerId: p.peerId,
-                  sdp: pc.localDescription,
-                });
-                console.log(`[WebRTC] 📤 تم إرسال Offer إلى: ${p.peerId}`);
-              } catch (err) {
-                console.error(`[WebRTC] خطأ إنشاء Offer لـ ${p.peerId}:`, err);
+          switch (type) {
+            // تأكيد الانضمام وقائمة الأعضاء وإعدادات الإشراف
+            case 'ROOM_JOINED': {
+              setMyPeerId(payload.peerId);
+              setIsHost(Boolean(payload.isHost));
+              setHostPeerId(payload.hostPeerId || null);
+              if (payload.roomConfig) {
+                setRoomConfig(payload.roomConfig);
               }
+              console.log(
+                `[Signaling] ✅ تم الانضمام. معرفي: ${payload.peerId} (${payload.isHost ? 'مشرف الغرفة' : 'مشارك'})`
+              );
+
+              if (initialMediaState) {
+                sendSignalingMessage('MEDIA_STATE', initialMediaState);
+              }
+
+              const peersObj = {};
+              for (const p of payload.existingPeers) {
+                peerNamesRef.current.set(p.peerId, p.userName);
+                peersObj[p.peerId] = {
+                  peerId: p.peerId,
+                  userName: p.userName,
+                  isAudioMuted: p.isAudioMuted,
+                  isVideoOff: p.isVideoOff,
+                  isScreenSharing: p.isScreenSharing,
+                  isHost: Boolean(p.isHost),
+                  stream: null,
+                };
+              }
+              setRemotePeers(peersObj);
+
+              // إرسال Offer لجميع الأعضاء الحاليين
+              for (const p of payload.existingPeers) {
+                try {
+                  const pc = createPeerConnection(p.peerId, true);
+                  const offer = await pc.createOffer({
+                    offerToReceiveAudio: true,
+                    offerToReceiveVideo: true,
+                  });
+                  await pc.setLocalDescription(offer);
+                  sendSignalingMessage('OFFER', {
+                    targetPeerId: p.peerId,
+                    sdp: pc.localDescription,
+                  });
+                  console.log(`[WebRTC] 📤 تم إرسال Offer إلى: ${p.peerId}`);
+                } catch (err) {
+                  console.error(`[WebRTC] خطأ إنشاء Offer لـ ${p.peerId}:`, err);
+                }
+              }
+              break;
             }
-            break;
-          }
 
-          // انضمام عضو جديد للغرفة
-          case 'PEER_JOINED': {
-            console.log(`[Signaling] 👋 انضم عضو جديد: ${payload.userName} (${payload.peerId})`);
-            peerNamesRef.current.set(payload.peerId, payload.userName);
-            setRemotePeers((prev) => ({
-              ...prev,
-              [payload.peerId]: {
-                peerId: payload.peerId,
-                userName: payload.userName,
-                isAudioMuted: false,
-                isVideoOff: false,
-                isScreenSharing: false,
-                stream: null,
-              },
-            }));
-            break;
-          }
+            // انضمام عضو جديد للغرفة
+            case 'PEER_JOINED': {
+              console.log(`[Signaling] 👋 انضم عضو جديد: ${payload.userName} (${payload.peerId})`);
+              peerNamesRef.current.set(payload.peerId, payload.userName);
+              setRemotePeers((prev) => ({
+                ...prev,
+                [payload.peerId]: {
+                  peerId: payload.peerId,
+                  userName: payload.userName,
+                  isAudioMuted: false,
+                  isVideoOff: false,
+                  isScreenSharing: false,
+                  isHost: Boolean(payload.isHost),
+                  stream: null,
+                },
+              }));
+              break;
+            }
 
-          // استلام SDP Offer
-          case 'OFFER': {
-            const fromId = payload.fromPeerId;
-            console.log(`[WebRTC] 📥 استلام Offer من: ${fromId}`);
+            // استلام SDP Offer (يتم تنفيذه عند المشرف Host عند دخول الموظفين)
+            case 'OFFER': {
+              const fromId = payload.fromPeerId;
+              console.log(`[WebRTC] 📥 استلام Offer من: ${fromId}`);
 
-            const pc = createPeerConnection(fromId);
-            await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
-            await flushPendingCandidates(fromId, pc);
+              const pc = createPeerConnection(fromId, false);
+              await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
 
-            const answer = await pc.createAnswer();
-            await pc.setLocalDescription(answer);
-            sendSignalingMessage('ANSWER', {
-              targetPeerId: fromId,
-              sdp: pc.localDescription,
-            });
-            console.log(`[WebRTC] 📤 تم إرسال Answer إلى: ${fromId}`);
-            break;
-          }
+              // ضمان ربط مسارات المشرف (الصوت والصورة) بالـ Transceivers وتفعيل sendrecv قبل إنشاء الـ Answer
+              for (const transceiver of pc.getTransceivers()) {
+                const kind = transceiver.receiver?.track?.kind || transceiver.sender?.track?.kind;
+                if (kind && localStreamRef.current && !transceiver.sender?.track) {
+                  const matchingTrack = localStreamRef.current
+                    .getTracks()
+                    .find((t) => t.kind === kind);
+                  if (matchingTrack) {
+                    try {
+                      await transceiver.sender.replaceTrack(matchingTrack);
+                    } catch {}
+                  }
+                }
+                if (transceiver.direction === 'recvonly' || transceiver.direction === 'inactive') {
+                  try {
+                    transceiver.direction = 'sendrecv';
+                  } catch {}
+                }
+              }
+
+              await flushPendingCandidates(fromId, pc);
+
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              sendSignalingMessage('ANSWER', {
+                targetPeerId: fromId,
+                sdp: pc.localDescription,
+              });
+              console.log(`[WebRTC] 📤 تم إرسال Answer إلى: ${fromId}`);
+              break;
+            }
 
           // استلام SDP Answer
           case 'ANSWER': {
@@ -339,6 +415,25 @@ export function useWebRTC(localStream, userName = 'Guest') {
                 },
               };
             });
+            break;
+          }
+
+          // تحديث إعدادات الإشراف في الغرفة
+          case 'ROOM_CONFIG_UPDATED': {
+            if (payload?.roomConfig) {
+              setRoomConfig(payload.roomConfig);
+              if (payload.roomConfig.mandatoryCamera) {
+                setRemotePeers((prev) => {
+                  const next = { ...prev };
+                  Object.keys(next).forEach((pId) => {
+                    if (pId !== payload.hostPeerId && next[pId]) {
+                      next[pId] = { ...next[pId], isVideoOff: false };
+                    }
+                  });
+                  return next;
+                });
+              }
+            }
             break;
           }
 
@@ -417,10 +512,17 @@ export function useWebRTC(localStream, userName = 'Guest') {
    */
   const replaceTrackInAllPeers = useCallback((newTrack, kind = 'video') => {
     peerConnectionsRef.current.forEach((pc, peerId) => {
-      const senders = pc.getSenders();
-      const sender = senders.find(
-        (s) => (s.track && s.track.kind === kind) || (!s.track && kind === 'video')
-      );
+      const transceiver = pc
+        .getTransceivers()
+        .find(
+          (t) =>
+            t.sender?.track?.kind === kind ||
+            t.receiver?.track?.kind === kind
+        );
+      const sender =
+        transceiver?.sender ||
+        pc.getSenders().find((s) => (s.track && s.track.kind === kind) || (!s.track && kind === 'video'));
+
       if (sender) {
         sender.replaceTrack(newTrack).catch((err) => {
           console.error(`[WebRTC] فشل استبدال المسار للمتصل ${peerId}:`, err);
@@ -438,6 +540,14 @@ export function useWebRTC(localStream, userName = 'Guest') {
    */
   const broadcastMediaState = useCallback((isAudioMuted, isVideoOff, isScreenSharing) => {
     sendSignalingMessage('MEDIA_STATE', { isAudioMuted, isVideoOff, isScreenSharing });
+  }, [sendSignalingMessage]);
+
+  /**
+   * تحديث إعدادات الإشراف الخاصة بالغرفة (للمشرف Host فقط)
+   */
+  const updateRoomConfig = useCallback((nextConfig) => {
+    setRoomConfig(nextConfig);
+    sendSignalingMessage('UPDATE_ROOM_CONFIG', { roomConfig: nextConfig });
   }, [sendSignalingMessage]);
 
   /**
@@ -478,6 +588,9 @@ export function useWebRTC(localStream, userName = 'Guest') {
     setChatMessages([]);
     setRoomId(null);
     setMyPeerId(null);
+    setIsHost(false);
+    setHostPeerId(null);
+    setRoomConfig(DEFAULT_ROOM_CONFIG);
     setIsConnectedToSignaling(false);
   }, [sendSignalingMessage]);
 
@@ -577,6 +690,9 @@ export function useWebRTC(localStream, userName = 'Guest') {
   return {
     myPeerId,
     roomId,
+    isHost,
+    hostPeerId,
+    roomConfig,
     isConnectedToSignaling,
     signalingError,
     remotePeers,
@@ -586,6 +702,7 @@ export function useWebRTC(localStream, userName = 'Guest') {
     leaveRoom,
     replaceTrackInAllPeers,
     broadcastMediaState,
+    updateRoomConfig,
     sendChatMessage,
     registerWhiteboardListener,
     sendWhiteboardDraw,

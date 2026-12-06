@@ -2,9 +2,32 @@
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>WebRTC Call Pro | نظام الاتصال المرئي فائق الأداء</title>
-    <meta name="description" content="نظام اتصالات مرئية وصوتية ومشاركة شاشة P2P Mesh فائق الأداء مشفر ومملوك بالكامل" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>لمّة — مكالمات وسبورة تعاونية</title>
+    <meta
+      name="description"
+      content="لمّة: مساحة هادية لمكالمات الفيديو، مشاركة الشاشة، والسبورة التعاونية. اتصال مباشر بين الأجهزة، مفتوح المصدر."
+    />
+    <meta name="theme-color" content="#0e0d0b" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Alexandria:wght@300..700&family=DM+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      try {
+        const savedLanguage = localStorage.getItem('lamma_language');
+        const savedDirection = localStorage.getItem('lamma_direction');
+        if (savedLanguage) document.documentElement.lang = savedLanguage;
+        if (savedDirection === 'rtl' || savedDirection === 'ltr') {
+          document.documentElement.dir = savedDirection;
+        }
+      } catch {
+        /* localStorage can be unavailable in private or embedded contexts */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

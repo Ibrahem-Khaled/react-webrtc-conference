@@ -1,4 +1,4 @@
-# ⚡ NexusRTC — Enterprise WebRTC Video Conferencing & Collaborative Whiteboard
+# لمّة / Lamma — WebRTC Video Calls & Collaborative Whiteboard
 
 <p align="center">
   <img src="https://img.shields.io/badge/React-19.x-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
@@ -9,7 +9,27 @@
 </p>
 
 <p align="center">
-  A high-performance, real-time, peer-to-peer (P2P) multi-party video conferencing engine with interactive synchronized whiteboard, screen sharing, in-call chat, and live network diagnostic statistics. Built with <b>React 19</b>, <b>Vite</b>, <b>WebRTC Native API</b>, and a lightweight <b>Node.js WebSocket Signaling Server</b>.
+  A warm, open-source space for multi-party video calls, a synchronized whiteboard, screen sharing, in-call chat, and live network diagnostics. Built with <b>React 19</b>, <b>Vite</b>, the <b>native WebRTC API</b>, and a lightweight <b>Node.js WebSocket signaling server</b>.
+</p>
+
+<p align="center">
+  <img src="./docs/lamma-lobby.jpg" alt="واجهة لمّة: الردهة قبل الانضمام إلى الغرفة" width="920" />
+</p>
+
+<p align="center">
+  <img src="./docs/lamma-call.jpg" alt="مكالمة فيديو بين مشاركين" width="49%" />
+  <img src="./docs/lamma-chat.jpg" alt="لوحة المحادثة والحضور" width="49%" />
+</p>
+<p align="center">
+  <img src="./docs/lamma-whiteboard.jpg" alt="السبورة التعاونية" width="49%" />
+  <img src="./docs/lamma-settings.jpg" alt="إعدادات الصوت والصورة" width="49%" />
+</p>
+<p align="center">
+  <img src="./docs/lamma-stats.jpg" alt="تشخيص اتصال WebRTC" width="70%" />
+</p>
+
+<p align="center">
+  <a href="./LAUNCH_KIT.md"><b>Launch kit &amp; social posts →</b></a>
 </p>
 
 ---
@@ -42,10 +62,12 @@
   - Current Resolution, Frame Rate (FPS), Audio/Video Codecs (VP8/VP9/Opus).
   - ICE Connection State & Candidate Pair diagnostics.
 
-### 🎨 5. Enterprise Glassmorphic UI/UX
-- **Dark & Light Mode**: Seamless theme toggle with persistent state.
-- **Pre-Call Lobby**: Interactive preview screen to test camera, microphone, and audio levels before joining.
+### 🎨 5. Warm, Editorial UI/UX
+- **Dark & Light Mode**: A warm-ink dark theme and a paper-light theme, with persistent preference.
+- **Pre-Call Lobby**: Camera preview, microphone level, device switching, and room options before joining.
 - **One-Click Invitation**: Generate and copy direct room join links.
+- **Quiet by default**: Circular controls, arch-shaped media, hairline dividers, and no noisy dashboard chrome.
+- **Arabic-first & multilingual**: Full RTL Arabic, English, and French interfaces. Add another language by dropping a dictionary into `src/i18n/translations.js`.
 
 ---
 
@@ -96,14 +118,24 @@ webrtc-call/
 │   │   ├── Whiteboard/
 │   │   │   ├── Whiteboard.jsx     # Multi-user vector canvas with cursor sync
 │   │   │   └── WhiteboardToolbar.jsx # Drawing tools, shapes, colors, undo/redo
+│   │   ├── Brand.jsx              # لمّة wordmark & signal mark
 │   │   ├── ChatPanel.jsx          # Real-time room messaging component
-│   │   ├── ControlsBar.jsx        # Bottom media toolbar (Mic, Cam, Screen, Board)
+│   │   ├── ControlsBar.jsx        # Floating media dock (Mic, Cam, Screen, Board)
 │   │   ├── DeviceSettingsModal.jsx# Media input/output hardware selector
+│   │   ├── LanguagePicker.jsx     # Compact language selector
 │   │   ├── Lobby.jsx              # Pre-join media check & room selector
+│   │   ├── StageHeader.jsx        # In-call room, layout, presence & supervision
 │   │   ├── StatsModal.jsx         # WebRTC diagnostics (Bitrate, RTT, Packet Loss)
 │   │   ├── Toast.jsx              # Status & connection notifications
 │   │   ├── VideoGrid.jsx          # Responsive video conferencing layout
 │   │   └── VideoTile.jsx          # Individual participant stream container
+│   ├── i18n/
+│   │   ├── LanguageContext.jsx    # Language provider: locale, direction, persistence
+│   │   ├── language-context.js    # Shared React context
+│   │   ├── useLanguage.js         # Translation hook
+│   │   └── translations.js        # Arabic, English, French dictionaries
+│   ├── utils/
+│   │   └── avatar.js              # Deterministic warm avatar tones & initials
 │   ├── constants/
 │   │   └── webrtcConfig.js        # ICE Servers (STUN/TURN) & config constants
 │   ├── hooks/
@@ -113,9 +145,13 @@ webrtc-call/
 │   │   ├── useWebRTC.js           # Core WebRTC mesh connection manager
 │   │   └── useWhiteboard.js       # Collaborative canvas state & sync engine
 │   ├── App.jsx                    # Application root container & state coordinator
-│   ├── index.css                  # Enterprise Design System & Glassmorphism styles
+│   ├── index.css                  # Lamma design system, themes & responsive layout
 │   └── main.jsx                   # React 19 entry point
+├── docs/
+│   └── lamma-lobby.jpg            # UI screenshot
 ├── COTURN_AND_DEPLOYMENT_GUIDE.md # Production Coturn TURN setup guide
+├── LAUNCH_KIT.md                  # Ready-to-post X, LinkedIn & Facebook copy
+├── LICENSE
 ├── package.json
 └── vite.config.js
 ```
@@ -133,8 +169,8 @@ Clone the repository and install dependencies:
 
 ```bash
 # Clone the repository
-git clone https://github.com/YOUR_USERNAME/nexus-webrtc.git
-cd nexus-webrtc
+git clone https://github.com/YOUR_USERNAME/lamma.git
+cd lamma
 
 # Install dependencies
 npm install
@@ -169,6 +205,18 @@ VITE_SIGNALING_SERVER=ws://localhost:3001
 # (Optional) Public STUN/TURN Server URL
 VITE_STUN_SERVER=stun:stun.l.google.com:19302
 ```
+
+---
+
+## 🗣️ Languages
+
+The interface ships in **Arabic (RTL)**, **English**, and **French**. Language and text direction are handled by a small context in [`src/i18n/LanguageContext.jsx`](./src/i18n/LanguageContext.jsx).
+
+To add another language:
+
+1. Add an entry to `LANGUAGES` in [`src/i18n/translations.js`](./src/i18n/translations.js) with its code, native name, and `dir`.
+2. Copy the English dictionary and translate the values (missing keys fall back to English, then Arabic).
+3. That is it — the picker, `dir`, and document metadata update automatically.
 
 ---
 
@@ -219,7 +267,7 @@ export const ICE_SERVERS = [
 | **P2P Engine** | WebRTC Native API | `RTCPeerConnection`, `MediaStream`, `RTCDataChannel` |
 | **Signaling Backend** | Node.js + `ws` | Low-overhead WebSocket exchange for SDP and ICE candidates |
 | **Audio Processing** | Web Audio API | Live Voice Activity Detection (VAD) & audio analyzers |
-| **Icons & Design** | Lucide React + CSS3 | Modern glassmorphic design system with full dark/light theme |
+| **Icons & Design** | Lucide React + CSS3 | Warm editorial design system with full dark/light themes |
 | **Linter & Performance**| Oxlint | High-speed linting and code quality validation |
 
 ---

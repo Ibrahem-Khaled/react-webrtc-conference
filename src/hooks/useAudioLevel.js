@@ -36,16 +36,24 @@ export function useAudioLevel(stream, isMuted = false) {
       return;
     }
 
+    let clonedTrack = null;
     try {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!AudioContextClass) return;
 
+      clonedTrack = audioTrack.clone();
+      const analysisStream = new MediaStream([clonedTrack]);
+
       const audioContext = new AudioContextClass();
+      if (audioContext.state === 'suspended') {
+        audioContext.resume().catch(() => {});
+      }
+
       const analyser = audioContext.createAnalyser();
       analyser.fftSize = 32;
       analyser.smoothingTimeConstant = 0.5;
 
-      const source = audioContext.createMediaStreamSource(stream);
+      const source = audioContext.createMediaStreamSource(analysisStream);
       source.connect(analyser);
 
       audioContextRef.current = audioContext;
@@ -86,12 +94,19 @@ export function useAudioLevel(stream, isMuted = false) {
           sourceRef.current.disconnect();
           sourceRef.current = null;
         }
+        if (clonedTrack) {
+          clonedTrack.stop();
+          clonedTrack = null;
+        }
         if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
           audioContextRef.current.close().catch(() => {});
           audioContextRef.current = null;
         }
       };
     } catch (err) {
+      if (clonedTrack) {
+        clonedTrack.stop();
+      }
       console.warn('[AudioLevel Hook] تعذر تحليل الصوت:', err);
     }
   }, [stream, isMuted]);

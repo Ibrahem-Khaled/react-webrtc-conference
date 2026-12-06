@@ -1,7 +1,10 @@
 import React, { useEffect } from 'react';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+import { useLanguage } from '../i18n/useLanguage';
 
 export function Toast({ message, type = 'info', onClose, duration = 3000 }) {
+  const { t } = useLanguage();
+
   useEffect(() => {
     if (!message) return;
     const timer = setTimeout(() => {
@@ -19,12 +22,16 @@ export function Toast({ message, type = 'info', onClose, duration = 3000 }) {
   };
 
   return (
-    <div className={`toast-container toast-${type}`}>
+    <div
+      className={`toast-container toast-${type}`}
+      role={type === 'error' ? 'alert' : 'status'}
+      aria-live={type === 'error' ? 'assertive' : 'polite'}
+    >
       <div className="toast-content">
         {icons[type] || icons.info}
         <span className="toast-message">{message}</span>
       </div>
-      <button onClick={onClose} className="toast-close-btn" aria-label="Close">
+      <button onClick={onClose} className="toast-close-btn" aria-label={t('common.close')}>
         <X size={16} />
       </button>
     </div>

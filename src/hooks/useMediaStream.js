@@ -1,14 +1,6 @@
 /**
  * =========================================================================
- *  هوك إدارة الوسائط المحلية (useMediaStream Hook)
- * =========================================================================
- *  
- *  هذا الهوك مسؤول عن:
- *  1. طلب الإذن والتقاط كاميرا ومايكروفون المستخدم عبر navigator.mediaDevices.getUserMedia
- *  2. التحكم في كتم الصوت (Mute Audio) وإغلاق الكاميرا (Disable Video) عبر خاصية track.enabled
- *  3. مشاركة الشاشة (Screen Sharing) مع إنشاء MediaStream جديد ليظهر فوراً في واجهة المستخدم
- *  4. استبدال مسارات الفيديو (Track Replacement) لجميع المشتركين
- *  5. قياس مستوى الصوت بشكل مخفف (Throttled) لتفادي أي لاج أو استهلاك للمعالج
+ *  هوك إدارة الوسائط المحلية (useMediaStream Hook) - النسخة المحسنة
  * =========================================================================
  */
 
@@ -26,20 +18,27 @@ export function useMediaStream() {
   const [mediaError, setMediaError] = useState(null);
   const [audioLevel, setAudioLevel] = useState(0);
 
-  // مراجع لحفظ المسارات الأصلية للكاميرا والأوديو
+  // مراجع لتفادي الـ Stale Closures وحفظ المسارات الأصلية
+  const isScreenSharingRef = useRef(false);
   const cameraVideoTrackRef = useRef(null);
+  const screenVideoTrackRef = useRef(null);
   const audioContextRef = useRef(null);
   const analyserRef = useRef(null);
   const intervalRef = useRef(null);
   const localStreamRef = useRef(null);
+  const onTrackReplacedCallbackRef = useRef(null);
 
-  // تحديث المرجع المباشر للـ stream
+  // مزامنة المراجع مع الحالة
   useEffect(() => {
     localStreamRef.current = localStream;
   }, [localStream]);
 
+  useEffect(() => {
+    isScreenSharingRef.current = isScreenSharing;
+  }, [isScreenSharing]);
+
   /**
-   * 1. استكشاف الأجهزة المتوفرة في جهاز المستخدم
+   * 1. استكشاف الأجهزة المتوفرة
    */
   const refreshDevices = useCallback(async () => {
     try {
@@ -56,7 +55,7 @@ export function useMediaStream() {
   }, []);
 
   /**
-   * 2. تشغيل محلل الصوت (Audio Analyser) بمعدل مخفف (10 FPS) لتفادي أي لاج
+   * 2. تشغيل محلل الصوت (Audio Analyser)
    */
   const setupAudioAnalyser = useCallback((stream) => {
     try {
@@ -85,8 +84,6 @@ export function useMediaStream() {
 
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
-      // فحص مستوى الصوت كل 100ms (10 مرات في الثانية) فقط بدلاً من 60FPS
-      // هذا يقضي تماماً على اللاج واستهلاك المعالج
       intervalRef.current = setInterval(() => {
         if (!analyserRef.current) return;
         analyserRef.current.getByteFrequencyData(dataArray);
@@ -105,27 +102,51 @@ export function useMediaStream() {
   }, []);
 
   /**
-   * 3. تشغيل الكاميرا والمايكروفون الأوليين (Initialize Media)
+   * 3. تشغيل الكاميرا والمايكروفون الأوليين
    */
   const startMedia = useCallback(async (customAudioId, customVideoId) => {
     try {
       setMediaError(null);
 
-      // إيقاف أي بث سابق
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => track.stop());
       }
 
-      const constraints = {
-        audio: customAudioId
-          ? { ...DEFAULT_MEDIA_CONSTRAINTS.audio, deviceId: { exact: customAudioId } }
-          : DEFAULT_MEDIA_CONSTRAINTS.audio,
-        video: customVideoId
-          ? { ...DEFAULT_MEDIA_CONSTRAINTS.video, deviceId: { exact: customVideoId } }
-          : DEFAULT_MEDIA_CONSTRAINTS.video,
-      };
+      const audioConstraints = customAudioId
+        ? { ...DEFAULT_MEDIA_CONSTRAINTS.audio, deviceId: { exact: customAudioId } }
+        : DEFAULT_MEDIA_CONSTRAINTS.audio;
 
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const videoConstraints = customVideoId
+        ? { ...DEFAULT_MEDIA_CONSTRAINTS.video, deviceId: { exact: customVideoId } }
+        : DEFAULT_MEDIA_CONSTRAINTS.video;
+
+      let stream = null;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: videoConstraints,
+        });
+      } catch (initialErr) {
+        console.warn('[Media] تعذر فتح الكاميرا والمايك معاً، جاري المحاولة بالمايكروفون فقط:', initialErr);
+        try {
+          // في حال كانت الكاميرا مشغولة في متصفح آخر أو غير متوفرة، نضمن تشغيل المايكروفون فوراً
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: audioConstraints,
+            video: false,
+          });
+          setIsVideoOff(true);
+        } catch {
+          // محاولة أخيرة للكاميرا فقط إن لم يتوفر مايكروفون
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: videoConstraints,
+          });
+          setIsAudioMuted(true);
+        }
+      }
+
+      localStreamRef.current = stream;
       setLocalStream(stream);
 
       const videoTrack = stream.getVideoTracks()[0];
@@ -151,7 +172,7 @@ export function useMediaStream() {
   }, [refreshDevices, setupAudioAnalyser]);
 
   /**
-   * 4. كتم / تشغيل المايكروفون (Toggle Audio)
+   * 4. كتم / تشغيل المايكروفون
    */
   const toggleAudio = useCallback(() => {
     const stream = localStreamRef.current;
@@ -169,7 +190,7 @@ export function useMediaStream() {
   }, [isAudioMuted]);
 
   /**
-   * 5. إيقاف / تشغيل الكاميرا (Toggle Video)
+   * 5. إيقاف / تشغيل الكاميرا
    */
   const toggleVideo = useCallback(() => {
     const stream = localStreamRef.current;
@@ -187,80 +208,125 @@ export function useMediaStream() {
   }, [isVideoOff]);
 
   /**
-   * 6. تفعيل / إيقاف مشاركة الشاشة (Screen Sharing)
-   * ننشئ MediaStream جديد تماماً ليتعرف React وعنصر الـ <video> فوراً على التغيير محلياً ولدى الجميع
+   * 5.ب. فرض تشغيل الكاميرا تلقائياً (عند تفعيل سياسة إلزامية الكاميرا في وضع الإشراف)
    */
-  const toggleScreenShare = useCallback(async (onTrackReplacedCallback) => {
+  const forceEnableVideo = useCallback(() => {
     const stream = localStreamRef.current;
-    if (!stream) return;
+    if (!stream) return false;
+    const videoTracks = stream.getVideoTracks();
+    if (videoTracks.length > 0) {
+      videoTracks.forEach((track) => {
+        track.enabled = true;
+      });
+      setIsVideoOff(false);
+      return true;
+    }
+    return false;
+  }, []);
 
-    const audioTracks = stream.getAudioTracks();
+  /**
+   * 6. تفعيل / إيقاف مشاركة الشاشة (Screen Sharing)
+   */
+  const stopScreenShareInternal = useCallback(async (onTrackReplacedCallback) => {
+    try {
+      const stream = localStreamRef.current;
+      const audioTracks = stream ? stream.getAudioTracks() : [];
 
-    if (isScreenSharing) {
-      // إيقاف مشاركة الشاشة والعودة إلى الكاميرا
-      try {
-        let camTrack = cameraVideoTrackRef.current;
-        if (!camTrack || camTrack.readyState !== 'live') {
+      // إيقاف مسار الشاشة
+      if (screenVideoTrackRef.current) {
+        screenVideoTrackRef.current.stop();
+        screenVideoTrackRef.current = null;
+      }
+
+      // استعادة مسار الكاميرا الأصلي
+      let camTrack = cameraVideoTrackRef.current;
+      if (!camTrack || camTrack.readyState !== 'live') {
+        try {
           const newCamStream = await navigator.mediaDevices.getUserMedia({
             video: DEFAULT_MEDIA_CONSTRAINTS.video,
           });
           camTrack = newCamStream.getVideoTracks()[0];
           cameraVideoTrackRef.current = camTrack;
-        }
-
-        // إيقاف مسار الشاشة
-        const currentVideo = stream.getVideoTracks()[0];
-        if (currentVideo) currentVideo.stop();
-
-        // إنشاء كائن MediaStream جديد تماماً لتحديث الـ React State
-        const newLocalStream = new MediaStream([camTrack, ...audioTracks]);
-        setLocalStream(newLocalStream);
-        setIsScreenSharing(false);
-
-        // إشعار WebRTC لاستبدال المسار لدى جميع المتصلين
-        if (onTrackReplacedCallback) {
-          onTrackReplacedCallback(camTrack);
-        }
-      } catch (err) {
-        console.error('[ScreenShare] خطأ أثناء استعادة الكاميرا:', err);
-      }
-    } else {
-      // بدء مشاركة الشاشة
-      try {
-        const screenStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            cursor: 'always',
-            displaySurface: 'monitor',
-          },
-          audio: false,
-        });
-
-        const screenTrack = screenStream.getVideoTracks()[0];
-
-        // عند الضغط على زر المتصفح المدمج "Stop sharing"
-        screenTrack.onended = () => {
-          toggleScreenShare(onTrackReplacedCallback);
-        };
-
-        // إنشاء كائن MediaStream جديد فوراً يحتوي على مسار الشاشة ومسار الصوت
-        const newLocalStream = new MediaStream([screenTrack, ...audioTracks]);
-        setLocalStream(newLocalStream);
-        setIsScreenSharing(true);
-
-        // إشعار WebRTC لاستبدال المسار لدى جميع المتصلين
-        if (onTrackReplacedCallback) {
-          onTrackReplacedCallback(screenTrack);
-        }
-      } catch (err) {
-        if (err.name !== 'NotAllowedError') {
-          console.error('[ScreenShare] خطأ أثناء طلب مشاركة الشاشة:', err);
+        } catch (camErr) {
+          console.warn('[ScreenShare] تعذر فتح كاميرا بديلة:', camErr);
         }
       }
+
+      const newTracks = [];
+      if (camTrack && camTrack.readyState === 'live') {
+        newTracks.push(camTrack);
+      }
+      newTracks.push(...audioTracks);
+
+      const newLocalStream = new MediaStream(newTracks);
+      setLocalStream(newLocalStream);
+      setIsScreenSharing(false);
+      isScreenSharingRef.current = false;
+
+      if (onTrackReplacedCallback && camTrack) {
+        onTrackReplacedCallback(camTrack, 'video');
+      }
+
+      return false;
+    } catch (err) {
+      console.error('[ScreenShare] خطأ أثناء إيقاف مشاركة الشاشة:', err);
+      setIsScreenSharing(false);
+      isScreenSharingRef.current = false;
+      return false;
     }
-  }, [isScreenSharing]);
+  }, []);
+
+  const toggleScreenShare = useCallback(async (onTrackReplacedCallback) => {
+    onTrackReplacedCallbackRef.current = onTrackReplacedCallback;
+
+    if (isScreenSharingRef.current) {
+      return await stopScreenShareInternal(onTrackReplacedCallback);
+    }
+
+    try {
+      // طلب مشاركة الشاشة بتوافقية تامة مع جميع المتصفحات
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (!screenTrack) {
+        throw new Error('لم يتم التقاط مسار فيديو للشاشة.');
+      }
+
+      screenVideoTrackRef.current = screenTrack;
+
+      // عند إيقاف المشاركة من واجهة المتصفح المدمجة
+      screenTrack.onended = () => {
+        stopScreenShareInternal(onTrackReplacedCallbackRef.current);
+      };
+
+      const stream = localStreamRef.current;
+      const audioTracks = stream ? stream.getAudioTracks() : [];
+
+      const newLocalStream = new MediaStream([screenTrack, ...audioTracks]);
+      setLocalStream(newLocalStream);
+      setIsScreenSharing(true);
+      isScreenSharingRef.current = true;
+
+      if (onTrackReplacedCallback) {
+        onTrackReplacedCallback(screenTrack, 'video');
+      }
+
+      return true;
+    } catch (err) {
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        console.log('[ScreenShare] تم إلغاء مشاركة الشاشة من قبل المستخدم.');
+      } else {
+        console.error('[ScreenShare] خطأ غير متوقع أثناء طلب مشاركة الشاشة:', err);
+      }
+      return false;
+    }
+  }, [stopScreenShareInternal]);
 
   /**
-   * 7. تبديل جهاز الإدخال (كاميرا أو مايك مختلف)
+   * 7. تبديل جهاز الإدخال
    */
   const switchDevice = useCallback(async (kind, deviceId, onTrackReplacedCallback) => {
     const stream = localStreamRef.current;
@@ -293,7 +359,7 @@ export function useMediaStream() {
         const newVideoTrack = newStream.getVideoTracks()[0];
         cameraVideoTrackRef.current = newVideoTrack;
 
-        if (!isScreenSharing) {
+        if (!isScreenSharingRef.current) {
           const oldVideoTrack = stream?.getVideoTracks()[0];
           if (oldVideoTrack) oldVideoTrack.stop();
 
@@ -309,10 +375,10 @@ export function useMediaStream() {
     } catch (err) {
       console.error('[Media] تعذر تبديل الجهاز:', err);
     }
-  }, [isScreenSharing, setupAudioAnalyser]);
+  }, [setupAudioAnalyser]);
 
   /**
-   * 8. تنظيف الموارد عند مغادرة الصفحة
+   * 8. تنظيف الموارد
    */
   useEffect(() => {
     return () => {
@@ -322,6 +388,9 @@ export function useMediaStream() {
       }
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+      if (screenVideoTrackRef.current) {
+        screenVideoTrackRef.current.stop();
       }
     };
   }, []);
@@ -339,6 +408,7 @@ export function useMediaStream() {
     startMedia,
     toggleAudio,
     toggleVideo,
+    forceEnableVideo,
     toggleScreenShare,
     switchDevice,
     refreshDevices,

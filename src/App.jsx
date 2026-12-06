@@ -1,14 +1,16 @@
 /**
  * =========================================================================
- *  التطبيق الرئيسي - WebRTC Enterprise Video Conference Engine
+ *  لمّة / Lamma
+ *  WebRTC calls, collaboration and a shared canvas for small teams.
  * =========================================================================
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMediaStream } from './hooks/useMediaStream';
 import { useWebRTC } from './hooks/useWebRTC';
 import { useTheme } from './hooks/useTheme';
 import { Lobby } from './components/Lobby';
+import { StageHeader } from './components/StageHeader';
 import { VideoGrid } from './components/VideoGrid';
 import { ControlsBar } from './components/ControlsBar';
 import { StatsModal } from './components/StatsModal';
@@ -16,10 +18,65 @@ import { DeviceSettingsModal } from './components/DeviceSettingsModal';
 import { ChatPanel } from './components/ChatPanel';
 import { Toast } from './components/Toast';
 import { Whiteboard } from './components/Whiteboard/Whiteboard';
-import { ShieldCheck, Activity, Users, PenTool, Sun, Moon } from 'lucide-react';
+import { BrandMark } from './components/Brand';
+import { useLanguage } from './i18n/useLanguage';
 import './index.css';
 
+/**
+ * مشغل صوت مركزي ودائم لكل مشارك عن بُعد لضمان عدم انقطاع صوت المشرف أو الزملاء
+ * عند إغلاق الكاميرا أو التبديل بين وضع التركيز والسبورة والشبكة.
+ */
+function RemotePeerAudio({ stream }) {
+  const audioRef = useRef(null);
+
+  useEffect(() => {
+    const audioEl = audioRef.current;
+    if (!audioEl || !stream) return;
+
+    if (audioEl.srcObject !== stream) {
+      audioEl.srcObject = stream;
+    }
+    audioEl.muted = false;
+    audioEl.volume = 1.0;
+
+    const tryPlay = () => {
+      audioEl.play().catch(() => {});
+    };
+
+    tryPlay();
+
+    stream.addEventListener('addtrack', tryPlay);
+    const audioTracks = stream.getAudioTracks();
+    audioTracks.forEach((track) => track.addEventListener('unmute', tryPlay));
+
+    window.addEventListener('click', tryPlay, { once: true });
+    window.addEventListener('keydown', tryPlay, { once: true });
+
+    return () => {
+      stream.removeEventListener('addtrack', tryPlay);
+      audioTracks.forEach((track) => track.removeEventListener('unmute', tryPlay));
+      window.removeEventListener('click', tryPlay);
+      window.removeEventListener('keydown', tryPlay);
+    };
+  }, [stream]);
+
+  return <audio ref={audioRef} autoPlay playsInline style={{ display: 'none' }} />;
+}
+
+function RoomTransition({ mode }) {
+  return (
+    <div className={`room-veil room-veil--${mode}`} aria-hidden="true">
+      <div className="room-veil__mark">
+        <BrandMark size={56} />
+      </div>
+      <span className="room-veil__word">LAMMA</span>
+      <span className="room-veil__line" />
+    </div>
+  );
+}
+
 function App() {
+  const { t } = useLanguage();
   const [userName, setUserName] = useState('');
   const [isInRoom, setIsInRoom] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
@@ -27,13 +84,15 @@ function App() {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [toast, setToast] = useState({ message: '', type: 'info' });
   const [isCopied, setIsCopied] = useState(false);
+  const [roomTransition, setRoomTransition] = useState(null);
 
   // 1. هوك الوضع الليلي / النهاري
   const { theme, isDark, toggleTheme } = useTheme();
 
-  // 2. حالة السبورة الذكية التفاعلية
+  // 2. حالة السبورة الذكية وأنماط المسرح
   const [isWhiteboardOpen, setIsWhiteboardOpen] = useState(false);
   const [whiteboardLayoutMode, setWhiteboardLayoutMode] = useState('stage'); // 'stage' | 'split'
+  const [stageLayout, setStageLayout] = useState('grid'); // 'grid' | 'spotlight'
 
   // 3. هوك الوسائط المحلية
   const {
@@ -49,14 +108,18 @@ function App() {
     startMedia,
     toggleAudio,
     toggleVideo,
+    forceEnableVideo,
     toggleScreenShare,
     switchDevice,
   } = useMediaStream();
 
-  // 4. هوك WebRTC وسيرفر الإشارات والدردشة والسبورة
+  // 4. هوك WebRTC وسيرفر الإشارات والدردشة والسبورة والإشراف
   const {
     myPeerId,
     roomId,
+    isHost,
+    hostPeerId,
+    roomConfig,
     isConnectedToSignaling,
     signalingError,
     remotePeers,
@@ -66,6 +129,7 @@ function App() {
     leaveRoom: leaveWebRTCRoom,
     replaceTrackInAllPeers,
     broadcastMediaState,
+    updateRoomConfig,
     sendChatMessage,
     registerWhiteboardListener,
     sendWhiteboardDraw,
@@ -75,9 +139,9 @@ function App() {
     sendWhiteboardSyncResponse,
   } = useWebRTC(localStream, userName);
 
-  // تشغيل الكاميرا والمايكروفون عند فتح الصفحة
+  // تشغيل الكاميرا والمايك عند التحميل
   useEffect(() => {
-    startMedia().catch(() => {});
+    startMedia().catch(() => { });
   }, [startMedia]);
 
   useEffect(() => {
@@ -86,7 +150,37 @@ function App() {
     }
   }, [signalingError]);
 
-  const handleJoinRoom = async (selectedRoomId, userDisplayName) => {
+  useEffect(() => {
+    if (!roomTransition) return undefined;
+    const timer = setTimeout(() => setRoomTransition(null), 1150);
+    return () => clearTimeout(timer);
+  }, [roomTransition]);
+
+  // فرض تشغيل الكاميرا للمشاركين إذا فعل المشرف سياسة الكاميرا الإلزامية
+  useEffect(() => {
+    if (isInRoom && !isHost && roomConfig?.mandatoryCamera && isVideoOff) {
+      const enabled = forceEnableVideo();
+      if (enabled) {
+        broadcastMediaState(isAudioMuted, false, isScreenSharing);
+        setToast({
+          message: t('app.cameraForced'),
+          type: 'info',
+        });
+      }
+    }
+  }, [
+    isInRoom,
+    isHost,
+    roomConfig?.mandatoryCamera,
+    isVideoOff,
+    forceEnableVideo,
+    broadcastMediaState,
+    isAudioMuted,
+    isScreenSharing,
+    t,
+  ]);
+
+  const handleJoinRoom = async (selectedRoomId, userDisplayName, initialRoomConfig) => {
     setUserName(userDisplayName);
 
     let stream = localStream;
@@ -94,7 +188,7 @@ function App() {
       try {
         stream = await startMedia();
       } catch {
-        setToast({ message: 'يرجى السماح بالوصول للكاميرا أو المايك أولاً.', type: 'error' });
+        setToast({ message: t('app.permissionNeeded'), type: 'error' });
         return;
       }
     }
@@ -103,9 +197,22 @@ function App() {
     url.searchParams.set('room', selectedRoomId);
     window.history.pushState({}, '', url);
 
-    joinWebRTCRoom(selectedRoomId, userDisplayName);
+    const hasActiveAudio = stream.getAudioTracks().some((t) => t.enabled);
+    const hasActiveVideo = stream.getVideoTracks().some((t) => t.enabled);
+
+    joinWebRTCRoom(selectedRoomId, userDisplayName, initialRoomConfig, stream, {
+      isAudioMuted: !hasActiveAudio,
+      isVideoOff: !hasActiveVideo,
+      isScreenSharing: false,
+    });
     setIsInRoom(true);
-    setToast({ message: `تم الانضمام للغرفة: ${selectedRoomId}`, type: 'success' });
+    setRoomTransition({ mode: 'enter', token: Date.now() });
+    setToast({
+      message: initialRoomConfig?.isSupervised
+        ? t('app.joinedSupervised', { room: selectedRoomId })
+        : t('app.joined', { room: selectedRoomId }),
+      type: 'success',
+    });
   };
 
   const handleToggleAudio = () => {
@@ -114,49 +221,92 @@ function App() {
   };
 
   const handleToggleVideo = () => {
+    if (isInRoom && !isHost && roomConfig?.mandatoryCamera) {
+      setToast({
+        message: t('app.cameraMandatory'),
+        type: 'info',
+      });
+      return;
+    }
     const nextOff = toggleVideo();
     if (isInRoom) broadcastMediaState(isAudioMuted, nextOff, isScreenSharing);
   };
 
+  const handleUpdateRoomConfig = useCallback(
+    (nextConfig) => {
+      updateRoomConfig(nextConfig);
+      setToast({
+        message: nextConfig.isSupervised ? t('app.supervisionEnabled') : t('app.supervisionDisabled'),
+        type: 'info',
+      });
+    },
+    [updateRoomConfig, t]
+  );
+
   const handleToggleScreenShare = async () => {
-    await toggleScreenShare((newVideoTrack) => {
-      replaceTrackInAllPeers(newVideoTrack, 'video');
-      broadcastMediaState(isAudioMuted, isVideoOff, !isScreenSharing);
-    });
+    try {
+      const willShare = !isScreenSharing;
+      const success = await toggleScreenShare((newVideoTrack) => {
+        replaceTrackInAllPeers(newVideoTrack, 'video');
+        broadcastMediaState(isAudioMuted, isVideoOff, willShare);
+      });
+      if (success) {
+        setToast({
+          message: t('app.screenShareStarted'),
+          type: 'success',
+        });
+      }
+    } catch (err) {
+      console.error('[ScreenShare] Error:', err);
+      setToast({ message: t('app.screenShareError'), type: 'error' });
+    }
   };
+
+  const handleOpenScreenAnnotation = useCallback(() => {
+    setIsWhiteboardOpen(true);
+    setToast({
+      message: t('app.annotationReady'),
+      type: 'info',
+    });
+  }, [t]);
 
   const handleDeviceChange = async (kind, deviceId) => {
     await switchDevice(kind, deviceId, (newTrack, trackKind) => {
       replaceTrackInAllPeers(newTrack, trackKind);
     });
+    setToast({ message: t('app.deviceSwitched'), type: 'info' });
   };
 
   const handleCopyRoomLink = useCallback(() => {
     const inviteUrl = window.location.href;
-    navigator.clipboard.writeText(inviteUrl).then(() => {
-      setIsCopied(true);
-      setToast({ message: 'تم نسخ رابط الغرفة إلى الحافظة بنجاح!', type: 'success' });
-      setTimeout(() => setIsCopied(false), 2500);
-    }).catch(() => {
-      setToast({ message: 'تعذر نسخ الرابط تلقائياً', type: 'error' });
-    });
-  }, []);
+    navigator.clipboard
+      .writeText(inviteUrl)
+      .then(() => {
+        setIsCopied(true);
+        setToast({ message: t('app.linkCopied'), type: 'success' });
+        setTimeout(() => setIsCopied(false), 2500);
+      })
+      .catch(() => {
+        setToast({ message: t('app.linkCopyFailed'), type: 'error' });
+      });
+  }, [t]);
 
   const handleLeaveCall = () => {
     leaveWebRTCRoom();
     setIsInRoom(false);
     setIsChatOpen(false);
     setIsWhiteboardOpen(false);
+    setRoomTransition({ mode: 'leave', token: Date.now() });
 
     const url = new URL(window.location);
     url.searchParams.delete('room');
     window.history.pushState({}, '', url);
 
-    setToast({ message: 'تمت مغادرة المكالمة.', type: 'info' });
+    setToast({ message: t('app.left'), type: 'info' });
   };
 
   const [lastSeenCount, setLastSeenCount] = useState(0);
-  const unreadCount = isChatOpen ? 0 : chatMessages.length - lastSeenCount;
+  const unreadCount = isChatOpen ? 0 : Math.max(0, chatMessages.length - lastSeenCount);
 
   const handleToggleChat = () => {
     setIsChatOpen((prev) => {
@@ -169,8 +319,12 @@ function App() {
     setIsWhiteboardOpen((prev) => !prev);
   };
 
-  const handleToggleWhiteboardLayout = () => {
-    setWhiteboardLayoutMode((prev) => (prev === 'stage' ? 'split' : 'stage'));
+  const handleToggleWhiteboardLayout = (mode) => {
+    if (mode) {
+      setWhiteboardLayoutMode(mode);
+    } else {
+      setWhiteboardLayoutMode((prev) => (prev === 'stage' ? 'split' : 'stage'));
+    }
   };
 
   const participantCount = Object.keys(remotePeers).length + 1;
@@ -183,6 +337,10 @@ function App() {
         onClose={() => setToast({ message: '', type: 'info' })}
       />
 
+      {roomTransition && (
+        <RoomTransition key={roomTransition.token} mode={roomTransition.mode} />
+      )}
+
       {!isInRoom ? (
         <Lobby
           localStream={localStream}
@@ -190,6 +348,10 @@ function App() {
           isVideoOff={isVideoOff}
           audioLevel={audioLevel}
           mediaError={mediaError}
+          devices={devices}
+          selectedAudioDevice={selectedAudioDevice}
+          selectedVideoDevice={selectedVideoDevice}
+          onSwitchDevice={handleDeviceChange}
           onToggleAudio={handleToggleAudio}
           onToggleVideo={handleToggleVideo}
           onJoinRoom={handleJoinRoom}
@@ -199,62 +361,39 @@ function App() {
           onToggleTheme={toggleTheme}
         />
       ) : (
-        <div className="call-screen-container">
-          {/* الشريط العلوي */}
-          <header className="call-top-header">
-            <div className="call-header-left">
-              <div className="live-status-pill">
-                <span className="live-indicator-dot" />
-                <span className="live-status-text">
-                  {isConnectedToSignaling ? 'مباشر (P2P Mesh)' : 'جاري الاتصال...'}
-                </span>
-              </div>
-              <div className="room-id-pill font-mono">
-                <ShieldCheck size={15} className="text-emerald-400" />
-                <span>{roomId}</span>
-              </div>
-            </div>
+        <div className={`call-screen-container ${isChatOpen ? 'has-side-sheet' : ''}`}>
+          {/* طبقة الصوت المركزية الدائمة لجميع الأطراف البعيدة (بما في ذلك المشرف) */}
+          {Object.values(remotePeers).map((peer) =>
+            peer.stream ? <RemotePeerAudio key={peer.peerId} stream={peer.stream} /> : null
+          )}
 
-            <div className="call-header-right">
-              {/* زر السبورة الذكية في الهيدر */}
-              <button
-                className={`header-btn ${isWhiteboardOpen ? 'header-btn-active' : ''}`}
-                onClick={handleToggleWhiteboard}
-                title={isWhiteboardOpen ? 'إغلاق السبورة الذكية' : 'فتح السبورة الذكية'}
-              >
-                <PenTool size={16} className="text-cyan-400" />
-                <span>{isWhiteboardOpen ? 'السبورة نشطة' : 'السبورة الذكية'}</span>
-              </button>
-
-              <div className="room-id-pill">
-                <Users size={15} className="text-cyan-400" />
-                <span>{participantCount} مشارك</span>
-              </div>
-
-              {/* زر تبديل الثيم في الهيدر */}
-              <button
-                className="header-btn"
-                onClick={toggleTheme}
-                title={isDark ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي'}
-              >
-                {isDark ? <Sun size={16} className="text-amber-400" /> : <Moon size={16} className="text-violet-500" />}
-              </button>
-
-              <button
-                className="header-btn"
-                onClick={() => setIsStatsOpen(true)}
-                title="إحصائيات الاتصال WebRTC"
-              >
-                <Activity size={16} className="text-cyan-400" />
-                <span>تشخيص WebRTC</span>
-              </button>
-            </div>
-          </header>
+          {/* شريط المسرح العلوي المطور */}
+          <StageHeader
+            roomId={roomId}
+            isConnectedToSignaling={isConnectedToSignaling}
+            participantCount={participantCount}
+            isWhiteboardOpen={isWhiteboardOpen}
+            onToggleWhiteboard={handleToggleWhiteboard}
+            whiteboardLayoutMode={whiteboardLayoutMode}
+            onToggleWhiteboardLayout={handleToggleWhiteboardLayout}
+            stageLayout={stageLayout}
+            onChangeStageLayout={setStageLayout}
+            isDarkTheme={isDark}
+            onToggleTheme={toggleTheme}
+            onOpenStats={() => setIsStatsOpen(true)}
+            onCopyRoomLink={handleCopyRoomLink}
+            isCopied={isCopied}
+            statsMap={statsMap}
+            isHost={isHost}
+            roomConfig={roomConfig}
+            onUpdateRoomConfig={handleUpdateRoomConfig}
+            remotePeers={remotePeers}
+            localUserName={userName}
+          />
 
           {/* مساحة العرض الرئيسية */}
           <div className="call-stage-area">
-            <main className={`call-main-content ${isWhiteboardOpen && whiteboardLayoutMode === 'split' ? 'split-layout-active' : ''}`}>
-              {/* وضع السبورة الذكية */}
+            <main className="call-main-content">
               {isWhiteboardOpen ? (
                 whiteboardLayoutMode === 'split' ? (
                   <div className="split-stage-container">
@@ -273,6 +412,8 @@ function App() {
                         remotePeers={remotePeers}
                         statsMap={statsMap}
                         isDarkTheme={isDark}
+                        isHost={isHost}
+                        roomConfig={roomConfig}
                         registerWhiteboardListener={registerWhiteboardListener}
                         sendWhiteboardDraw={sendWhiteboardDraw}
                         sendWhiteboardClear={sendWhiteboardClear}
@@ -291,9 +432,14 @@ function App() {
                         audioLevel={audioLevel}
                         remotePeers={remotePeers}
                         statsMap={statsMap}
+                        stageLayout={stageLayout}
                         roomId={roomId}
                         onCopyRoomLink={handleCopyRoomLink}
                         isCopied={isCopied}
+                        onOpenScreenAnnotation={handleOpenScreenAnnotation}
+                        isHost={isHost}
+                        hostPeerId={hostPeerId}
+                        roomConfig={roomConfig}
                       />
                     </div>
                   </div>
@@ -312,6 +458,8 @@ function App() {
                     remotePeers={remotePeers}
                     statsMap={statsMap}
                     isDarkTheme={isDark}
+                    isHost={isHost}
+                    roomConfig={roomConfig}
                     registerWhiteboardListener={registerWhiteboardListener}
                     sendWhiteboardDraw={sendWhiteboardDraw}
                     sendWhiteboardClear={sendWhiteboardClear}
@@ -330,28 +478,35 @@ function App() {
                   audioLevel={audioLevel}
                   remotePeers={remotePeers}
                   statsMap={statsMap}
+                  stageLayout={stageLayout}
                   roomId={roomId}
                   onCopyRoomLink={handleCopyRoomLink}
                   isCopied={isCopied}
+                  onOpenScreenAnnotation={handleOpenScreenAnnotation}
+                  isHost={isHost}
+                  hostPeerId={hostPeerId}
+                  roomConfig={roomConfig}
                 />
               )}
             </main>
 
-            {/* درج الدردشة الجانبي */}
+            {/* درج الدردشة وقائمة المشاركين الموحد */}
             {isChatOpen && (
-              <aside className="call-sidebar-drawer">
-                <ChatPanel
-                  isOpen={isChatOpen}
-                  onClose={() => setIsChatOpen(false)}
-                  chatMessages={chatMessages}
-                  onSendMessage={sendChatMessage}
-                  userName={userName}
-                />
-              </aside>
+              <ChatPanel
+                isOpen={isChatOpen}
+                onClose={() => setIsChatOpen(false)}
+                chatMessages={chatMessages}
+                onSendMessage={sendChatMessage}
+                userName={userName}
+                remotePeers={remotePeers}
+                isAudioMuted={isAudioMuted}
+                isVideoOff={isVideoOff}
+                isHost={isHost}
+              />
             )}
           </div>
 
-          {/* شريط التحكم العائم السفلي */}
+          {/* شريط التحكم العائم السفلي المطور */}
           <ControlsBar
             isAudioMuted={isAudioMuted}
             isVideoOff={isVideoOff}
@@ -360,16 +515,16 @@ function App() {
             onToggleVideo={handleToggleVideo}
             onToggleScreenShare={handleToggleScreenShare}
             onOpenSettings={() => setIsSettingsOpen(true)}
-            onOpenStats={() => setIsStatsOpen(true)}
-            onCopyRoomLink={handleCopyRoomLink}
             onToggleChat={handleToggleChat}
             unreadCount={unreadCount}
             onLeaveCall={handleLeaveCall}
-            isCopied={isCopied}
             isWhiteboardOpen={isWhiteboardOpen}
             onToggleWhiteboard={handleToggleWhiteboard}
-            isDarkTheme={isDark}
-            onToggleTheme={toggleTheme}
+            devices={devices}
+            selectedAudioDevice={selectedAudioDevice}
+            selectedVideoDevice={selectedVideoDevice}
+            onDeviceChange={handleDeviceChange}
+            isCameraLocked={!isHost && Boolean(roomConfig?.mandatoryCamera)}
           />
         </div>
       )}

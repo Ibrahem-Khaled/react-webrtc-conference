@@ -2,7 +2,8 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { WhiteboardToolbar } from './WhiteboardToolbar';
 import { useWhiteboard } from '../../hooks/useWhiteboard';
 import { VideoTile } from '../VideoTile';
-import { Users, X } from 'lucide-react';
+import { useLanguage } from '../../i18n/useLanguage';
+import { Users, X, Monitor, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 
 export function Whiteboard({
   isOpen,
@@ -10,14 +11,16 @@ export function Whiteboard({
   layoutMode = 'stage', // 'stage' | 'split'
   onToggleLayoutMode,
   localStream,
-  userName,
-  isAudioMuted,
-  isVideoOff,
-  isScreenSharing,
-  audioLevel,
-  remotePeers,
-  statsMap,
-  isDarkTheme,
+  userName = 'أنت',
+  isAudioMuted = false,
+  isVideoOff = false,
+  isScreenSharing = false,
+  audioLevel = 0,
+  remotePeers = {},
+  statsMap = {},
+  isDarkTheme = true,
+  isHost = false,
+  roomConfig = {},
   registerWhiteboardListener,
   sendWhiteboardDraw,
   sendWhiteboardClear,
@@ -25,17 +28,31 @@ export function Whiteboard({
   sendWhiteboardSyncRequest,
   sendWhiteboardSyncResponse,
 }) {
+  const { t, locale } = useLanguage();
   const canvasRef = useRef(null);
   const laserCanvasRef = useRef(null);
   const containerRef = useRef(null);
+  const screenVideoRef = useRef(null);
+
+  // حالة الرسم على مشاركة الشاشة (Screen Annotation Mode)
+  const hasActiveShareOnMount = isScreenSharing || Object.values(remotePeers).some((p) => p.isScreenSharing);
+  const [isAnnotatingScreen, setIsAnnotatingScreen] = useState(hasActiveShareOnMount);
+  const [selectedScreenPeerId, setSelectedScreenPeerId] = useState('auto'); // 'auto' | 'local' | peerId
+
+  // مزامنة وضع الرسم على الشاشة إذا بدأت مشاركة الشاشة والسبورة مفتوحة
+  useEffect(() => {
+    if (isScreenSharing) {
+      setIsAnnotatingScreen(true);
+    }
+  }, [isScreenSharing]);
+
+  // حالة شريط الكاميرات العائم (Floating PiP Video Deck)
+  const [isPiPExpanded, setIsPiPExpanded] = useState(false);
 
   // حالة النص المنبثق عند النقر بأداة النص
-  const [textInputPos, setTextInputPos] = useState(null); // { nx, ny, px, py }
+  const [textInputPos, setTextInputPos] = useState(null);
   const [currentTextValue, setCurrentTextValue] = useState('');
   const textInputRef = useRef(null);
-
-  // إظهار/إخفاء شريط الفيديوهات المصغر في العرض الكامل
-  const [showVideoRibbon, setShowVideoRibbon] = useState(true);
 
   // هوك إدارة السبورة التفاعلية
   const {
@@ -77,10 +94,9 @@ export function Whiteboard({
     userName,
   });
 
-  // حساب أبعاد الكانفاس الفعلية
   const [canvasDimensions, setCanvasDimensions] = useState({ width: 1200, height: 700 });
 
-  // مراقبة حجم الحاوية وتحديث حجم الكانفاس
+  // مراقبة حجم الحاوية وتحديث الكانفاس
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -99,6 +115,42 @@ export function Whiteboard({
 
     return () => resizeObserver.disconnect();
   }, []);
+
+  // التحقق من وجود مشاركة شاشة نشطة (محلية أو عن بُعد)
+  const remotePeerEntries = Object.entries(remotePeers);
+  const remoteScreenPeer = remotePeerEntries.find(([, p]) => p.isScreenSharing);
+  const hasActiveScreenShare = isScreenSharing || !!remoteScreenPeer;
+
+  // تحديد الـ Stream النشط للرسم على الشاشة
+  let activeAnnotationStream = null;
+  let activeScreenSharerName = '';
+
+  if (isAnnotatingScreen) {
+    if (selectedScreenPeerId === 'local' || (selectedScreenPeerId === 'auto' && isScreenSharing)) {
+      activeAnnotationStream = localStream;
+      activeScreenSharerName = `${userName} (${t('common.you')})`;
+    } else if (selectedScreenPeerId !== 'auto' && remotePeers[selectedScreenPeerId]?.stream) {
+      activeAnnotationStream = remotePeers[selectedScreenPeerId].stream;
+      activeScreenSharerName = remotePeers[selectedScreenPeerId].userName || t('common.participant');
+    } else if (remoteScreenPeer) {
+      activeAnnotationStream = remoteScreenPeer[1].stream;
+      activeScreenSharerName = remoteScreenPeer[1].userName || t('common.participant');
+    } else if (localStream) {
+      activeAnnotationStream = localStream;
+      activeScreenSharerName = `${userName} (${t('common.you')})`;
+    }
+  }
+
+  // ربط الفيديو الخاص بمشاركة الشاشة
+  useEffect(() => {
+    if (screenVideoRef.current && activeAnnotationStream) {
+      screenVideoRef.current.srcObject = activeAnnotationStream;
+    }
+  }, [activeAnnotationStream, isAnnotatingScreen]);
+
+  const handleToggleScreenAnnotation = () => {
+    setIsAnnotatingScreen((prev) => !prev);
+  };
 
   /**
    * تحويل إحداثيات الفأرة من بكسلات الشاشة إلى إحداثيات نسبية (0..1)
@@ -130,7 +182,6 @@ export function Whiteboard({
     ctx.lineTo(toX, toY);
     ctx.stroke();
 
-    // رأس السهم
     ctx.beginPath();
     ctx.fillStyle = color;
     ctx.moveTo(toX, toY);
@@ -151,10 +202,17 @@ export function Whiteboard({
    */
   const drawBackgroundGrid = useCallback((ctx, width, height) => {
     ctx.save();
+
+    // في وضع الرسم على الشاشة نجعل الخلفية شفافة تماماً
+    if (isAnnotatingScreen) {
+      ctx.clearRect(0, 0, width, height);
+      ctx.restore();
+      return;
+    }
+
     const isDark = canvasBgTheme === 'dark' || (canvasBgTheme === 'auto' && isDarkTheme);
 
-    // لون الخلفية
-    ctx.fillStyle = isDark ? '#090d18' : '#f8fafc';
+    ctx.fillStyle = isDark ? '#0e0d0b' : '#f3eee4';
     ctx.fillRect(0, 0, width, height);
 
     if (gridPattern === 'blank') {
@@ -191,10 +249,10 @@ export function Whiteboard({
     }
 
     ctx.restore();
-  }, [gridPattern, canvasBgTheme, isDarkTheme]);
+  }, [gridPattern, canvasBgTheme, isDarkTheme, isAnnotatingScreen]);
 
   /**
-   * إعادة رسم اللوحة الرئيسية (Main Canvas Render Loop)
+   * إعادة رسم الكانفاس الرئيسي
    */
   const renderCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -203,22 +261,18 @@ export function Whiteboard({
     const ctx = canvas.getContext('2d');
     const { width, height } = canvasDimensions;
 
-    // ضبط دقة الشاشة العالية (Retina / HiDPI support)
     const dpr = window.devicePixelRatio || 1;
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     ctx.scale(dpr, dpr);
 
-    // رسم الخلفية والشبكة
     drawBackgroundGrid(ctx, width, height);
 
-    // تجميع العناصر المراد رسمها
     const allElements = [...elements];
     if (currentElementRef.current) {
       allElements.push(currentElementRef.current);
     }
 
-    // رسم كل عنصر
     allElements.forEach((el) => {
       if (!el) return;
 
@@ -229,17 +283,24 @@ export function Whiteboard({
         ctx.beginPath();
 
         if (el.type === 'highlighter') {
-          ctx.globalAlpha = el.opacity || 0.35;
+          ctx.globalAlpha = el.opacity || 0.38;
           ctx.strokeStyle = el.color;
-          ctx.lineWidth = el.width;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
+          ctx.lineWidth = el.width * 2;
+          ctx.lineCap = 'square';
+          ctx.lineJoin = 'miter';
         } else if (el.type === 'eraser') {
-          const isDark = canvasBgTheme === 'dark' || (canvasBgTheme === 'auto' && isDarkTheme);
-          ctx.strokeStyle = isDark ? '#090d18' : '#f8fafc';
-          ctx.lineWidth = el.width;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
+          if (isAnnotatingScreen) {
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.lineWidth = el.width * 2;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+          } else {
+            const isDark = canvasBgTheme === 'dark' || (canvasBgTheme === 'auto' && isDarkTheme);
+            ctx.strokeStyle = isDark ? '#0e0d0b' : '#f3eee4';
+            ctx.lineWidth = el.width * 2;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+          }
         } else {
           ctx.strokeStyle = el.color;
           ctx.lineWidth = el.width;
@@ -250,19 +311,9 @@ export function Whiteboard({
         const p0 = el.points[0];
         ctx.moveTo(p0.x * width, p0.y * height);
 
-        if (el.points.length === 1) {
-          ctx.lineTo(p0.x * width + 0.1, p0.y * height + 0.1);
-        } else {
-          // تنعيم المنحنيات بطريقة Quadratic Bezier Curve interpolation
-          for (let i = 1; i < el.points.length - 1; i++) {
-            const p1 = el.points[i];
-            const p2 = el.points[i + 1];
-            const midX = ((p1.x + p2.x) / 2) * width;
-            const midY = ((p1.y + p2.y) / 2) * height;
-            ctx.quadraticCurveTo(p1.x * width, p1.y * height, midX, midY);
-          }
-          const lastPoint = el.points[el.points.length - 1];
-          ctx.lineTo(lastPoint.x * width, lastPoint.y * height);
+        for (let i = 1; i < el.points.length; i++) {
+          const pt = el.points[i];
+          ctx.lineTo(pt.x * width, pt.y * height);
         }
 
         ctx.stroke();
@@ -278,6 +329,7 @@ export function Whiteboard({
         ctx.stroke();
         ctx.restore();
       } else if (el.type === 'arrow') {
+        ctx.save();
         drawArrow(
           ctx,
           el.startX * width,
@@ -287,6 +339,7 @@ export function Whiteboard({
           el.color,
           el.width
         );
+        ctx.restore();
       } else if (el.type === 'rect') {
         ctx.save();
         const rx = Math.min(el.startX, el.endX) * width;
@@ -295,7 +348,7 @@ export function Whiteboard({
         const rh = Math.abs(el.endY - el.startY) * height;
 
         ctx.beginPath();
-        ctx.roundRect(rx, ry, rw, rh, 8);
+        ctx.rect(rx, ry, rw, rh);
         if (el.isFilled) {
           ctx.fillStyle = el.color + '44';
           ctx.fill();
@@ -324,21 +377,20 @@ export function Whiteboard({
       } else if (el.type === 'text') {
         ctx.save();
         ctx.fillStyle = el.color;
-        ctx.font = `600 ${el.fontSize || 18}px ${el.fontFamily || 'Cairo, sans-serif'}`;
+        ctx.font = `600 ${el.fontSize || 18}px Alexandria, sans-serif`;
         ctx.textBaseline = 'top';
         ctx.fillText(el.text, el.x * width, el.y * height);
         ctx.restore();
       }
     });
-  }, [canvasDimensions, elements, drawBackgroundGrid, canvasBgTheme, isDarkTheme, currentElementRef]);
+  }, [canvasDimensions, elements, drawBackgroundGrid, canvasBgTheme, isDarkTheme, currentElementRef, isAnnotatingScreen]);
 
-  // تشغيل إعادة الرسم عند تغير العناصر أو الحجم
   useEffect(() => {
     renderCanvas();
   }, [renderCanvas]);
 
   /**
-   * حلقة الرسوم المتحركة لمؤشر الليزر والمؤشرات الحية (Laser Pointer 60fps Loop)
+   * مؤشر الليزر الحركي 60fps
    */
   useEffect(() => {
     let animationFrameId;
@@ -360,13 +412,12 @@ export function Whiteboard({
       const now = Date.now();
       const trails = laserTrailsRef.current;
 
-      // رسم ذيل الليزر المضيء مع التلاشي التدريجي
       trails.forEach((point) => {
         const age = now - point.timestamp;
-        if (age < 1500) {
-          const progress = age / 1500;
+        if (age < 1400) {
+          const progress = age / 1400;
           const alpha = 1 - progress;
-          const radius = (1 - progress * 0.5) * 8;
+          const radius = (1 - progress * 0.5) * 9;
 
           ctx.save();
           ctx.beginPath();
@@ -391,7 +442,6 @@ export function Whiteboard({
         }
       });
 
-      // رسم مؤشرات المشاركين الآخرين (Remote Cursors)
       Object.entries(remoteCursors).forEach(([, cursor]) => {
         if (!cursor) return;
         const cx = cursor.x * width;
@@ -400,18 +450,16 @@ export function Whiteboard({
         ctx.save();
 
         if (cursor.isLaser) {
-          // هالة الليزر النابضة
           ctx.beginPath();
           ctx.arc(cx, cy, 10, 0, Math.PI * 2);
           ctx.fillStyle = '#f43f5e';
           ctx.shadowColor = '#f43f5e';
-          ctx.shadowBlur = 12;
+          ctx.shadowBlur = 14;
           ctx.fill();
         }
 
-        // شارة اسم العضو
-        ctx.font = '500 12px Cairo, sans-serif';
-        const labelText = cursor.userName || 'مشارك';
+        ctx.font = '500 11px Alexandria, sans-serif';
+        const labelText = cursor.userName || t('common.participant');
         const textMetrics = ctx.measureText(labelText);
         const paddingX = 8;
         const pillWidth = textMetrics.width + paddingX * 2;
@@ -436,10 +484,10 @@ export function Whiteboard({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [canvasDimensions, remoteCursors, laserTrailsRef]);
+  }, [canvasDimensions, remoteCursors, laserTrailsRef, t]);
 
   /**
-   * معالجة أحداث الفأرة / اللمس
+   * معالجة أحداث الرسم
    */
   const handlePointerDown = (e) => {
     const { nx, ny, px, py } = getNormalizedCoordinates(e);
@@ -466,9 +514,6 @@ export function Whiteboard({
     renderCanvas();
   };
 
-  /**
-   * تأكيد إدخال النص
-   */
   const handleTextSubmit = (e) => {
     e?.preventDefault();
     if (textInputPos && currentTextValue.trim()) {
@@ -483,7 +528,6 @@ export function Whiteboard({
    */
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // تجنب التقاط الاختصارات أثناء الكتابة في حقول النصوص
       if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -514,7 +558,6 @@ export function Whiteboard({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [undo, redo, setActiveTool]);
 
-  const remotePeerEntries = Object.entries(remotePeers);
   const stickyNotes = elements.filter((el) => el.type === 'stickyNote');
 
   if (!isOpen) return null;
@@ -540,14 +583,170 @@ export function Whiteboard({
         onUndo={undo}
         onRedo={redo}
         onClear={clearBoard}
-        onExport={() => exportAsImage(canvasRef.current, isDarkTheme)}
+        onExport={() => exportAsImage(canvasRef.current, isDarkTheme, locale)}
         layoutMode={layoutMode}
         onToggleLayoutMode={onToggleLayoutMode}
         onClose={onClose}
+        isAnnotatingScreen={isAnnotatingScreen}
+        onToggleScreenAnnotation={handleToggleScreenAnnotation}
+        hasActiveScreenShare={hasActiveScreenShare}
       />
+
+      {/* شارة وضع الرسم على الشاشة التفاعلي (Screen Annotation HUD) */}
+      {isAnnotatingScreen && (
+        <div className="screen-annotation-hud-bar">
+          <div className="hud-pulse-dot" />
+          <div className="flex items-center gap-2">
+            <Monitor size={14} className="text-amber-400" />
+            <span className="text-xs font-bold text-primary">
+              {t('whiteboard.annotating', { name: activeScreenSharerName })}
+            </span>
+
+            {/* محدد مصدر الشاشة إذا توفرت مصادر متعددة */}
+            {remotePeerEntries.length > 0 && (
+              <select
+                className="hud-source-select"
+                value={selectedScreenPeerId}
+                onChange={(e) => setSelectedScreenPeerId(e.target.value)}
+              >
+                <option value="auto">{t('whiteboard.sourceAuto')}</option>
+                <option value="local">{t('whiteboard.sourceLocal')}</option>
+                {remotePeerEntries.map(([peerId, peer]) => (
+                  <option key={peerId} value={peerId}>
+                    {peer.userName || t('common.participant')} {peer.isScreenSharing ? '· screen' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <button
+            type="button"
+            className="hud-exit-btn"
+            onClick={() => setIsAnnotatingScreen(false)}
+            title={t('whiteboard.endAnnotation')}
+          >
+            <X size={13} />
+            <span>{t('whiteboard.endAnnotation')}</span>
+          </button>
+        </div>
+      )}
+
+      {/* شريط المشاركين العائم المطور (Top Presence Bar) */}
+      <div className="whiteboard-presence-deck">
+        <div className="presence-avatars-cluster">
+          {/* المستخدم المحلي */}
+          <div
+            className={`presence-avatar-pill ${!isAudioMuted && audioLevel > 15 ? 'is-speaking' : ''}`}
+            title={`${userName} (${t('common.you')})`}
+          >
+            <span>{userName ? userName.charAt(0).toUpperCase() : 'U'}</span>
+          </div>
+
+          {/* المشاركون عن بُعد */}
+          {remotePeerEntries.slice(0, 4).map(([peerId, peer]) => (
+            <div
+              key={peerId}
+              className={`presence-avatar-pill ${!peer.isAudioMuted ? 'is-speaking' : ''}`}
+              title={peer.userName || t('common.participant')}
+            >
+              <span>{(peer.userName || 'P').charAt(0).toUpperCase()}</span>
+            </div>
+          ))}
+
+          {remotePeerEntries.length > 4 && (
+            <div className="presence-avatar-pill overflow-pill">
+              <span>+{remotePeerEntries.length - 4}</span>
+            </div>
+          )}
+        </div>
+
+        {/* زر فتح وإغلاق شريط الكاميرات المصغر PiP */}
+        <button
+          type="button"
+          className={`presence-pip-toggle-btn ${isPiPExpanded ? 'active' : ''}`}
+          onClick={() => setIsPiPExpanded((prev) => !prev)}
+          title={isPiPExpanded ? t('common.close') : t('whiteboard.cameras', { count: remotePeerEntries.length + 1 })}
+        >
+          <Users size={13} />
+          <span>{t('whiteboard.cameras', { count: remotePeerEntries.length + 1 })}</span>
+          {isPiPExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
+      </div>
+
+      {/* لوحة الكاميرات المصغرة العائمة (Floating PiP Video Deck) */}
+      {isPiPExpanded && (
+        <div className="whiteboard-floating-pip-container">
+          <div className="pip-header">
+            <div className="flex items-center gap-2">
+              <Sparkles size={13} className="text-cyan-400" />
+              <span className="text-xs font-bold text-primary">{t('whiteboard.participants')}</span>
+            </div>
+            <button
+              type="button"
+              className="pip-close-btn"
+              onClick={() => setIsPiPExpanded(false)}
+              title={t('common.close')}
+            >
+              <X size={13} />
+            </button>
+          </div>
+
+          <div className="pip-video-grid">
+            {/* فيديو المستخدم المحلي (يُخفى للموظف في وضع التركيز) */}
+            {(isHost || !roomConfig?.isSupervised || !roomConfig?.employeeFocusView) && (
+              <div className="pip-video-slot">
+                <VideoTile
+                  stream={localStream}
+                  userName={userName}
+                  isLocal={true}
+                  isAudioMuted={isAudioMuted}
+                  isVideoOff={isVideoOff}
+                  isScreenSharing={isScreenSharing}
+                  audioLevel={audioLevel}
+                  isHostTile={isHost}
+                />
+              </div>
+            )}
+
+            {/* فيديوهات المشاركين الآخرين (أو المشرف فقط في وضع التركيز) */}
+            {remotePeerEntries
+              .filter(([, peer]) =>
+                isHost || !roomConfig?.isSupervised || !roomConfig?.employeeFocusView ? true : Boolean(peer.isHost)
+              )
+              .map(([peerId, peer]) => (
+                <div key={peerId} className="pip-video-slot">
+                  <VideoTile
+                    stream={peer.stream}
+                    userName={peer.userName}
+                    isLocal={false}
+                    isAudioMuted={peer.isAudioMuted}
+                    isVideoOff={peer.isVideoOff}
+                    isScreenSharing={peer.isScreenSharing}
+                    audioLevel={0}
+                    stats={statsMap[peerId]}
+                    isHostTile={Boolean(peer.isHost)}
+                  />
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* مساحة الكانفاس والطبقات */}
       <div className="whiteboard-canvas-container" ref={containerRef}>
+        {/* طبقة الفيديو الخلفية عند الرسم على مشاركة الشاشة */}
+        {isAnnotatingScreen && (
+          <div className="screen-annotation-video-layer">
+            <video
+              ref={screenVideoRef}
+              autoPlay
+              playsInline
+              muted
+              className="screen-annotation-video-element"
+            />
+          </div>
+        )}
+
         {/* كانفاس الرسم الأساسي */}
         <canvas
           ref={canvasRef}
@@ -582,7 +781,7 @@ export function Whiteboard({
                 color: selectedColor,
                 fontSize: `${strokeWidth * 6 + 12}px`,
               }}
-              placeholder="اكتب النص واضغط Enter..."
+              placeholder={t('whiteboard.textPlaceholder')}
               value={currentTextValue}
               onChange={(e) => setCurrentTextValue(e.target.value)}
               onKeyDown={(e) => {
@@ -594,7 +793,7 @@ export function Whiteboard({
           </div>
         )}
 
-        {/* طبقة الملاحظات اللاصقة (Sticky Notes Overlay) */}
+        {/* طبقة الملاحظات اللاصقة (Sticky Notes) */}
         {stickyNotes.map((note) => (
           <div
             key={note.id}
@@ -606,12 +805,12 @@ export function Whiteboard({
             }}
           >
             <div className="sticky-header">
-              <span className="sticky-author">{note.author || 'ملاحظة'}</span>
+              <span className="sticky-author">{note.author || t('whiteboard.noteAuthor')}</span>
               <button
                 type="button"
                 className="sticky-delete-btn"
                 onClick={() => deleteElement(note.id)}
-                title="حذف الملاحظة"
+                title={t('common.close')}
               >
                 <X size={13} />
               </button>
@@ -620,63 +819,11 @@ export function Whiteboard({
               className="sticky-textarea"
               value={note.text}
               onChange={(e) => updateStickyNote(note.id, { text: e.target.value })}
-              placeholder="اكتب ملاحظتك..."
+              placeholder={t('whiteboard.notePlaceholder')}
             />
           </div>
         ))}
       </div>
-
-      {/* شريط الفيديوهات المصغر العائم عند وضع العرض الكامل */}
-      {layoutMode === 'stage' && showVideoRibbon && (
-        <div className="whiteboard-floating-video-ribbon">
-          <div className="ribbon-header">
-            <div className="ribbon-title">
-              <Users size={14} className="text-cyan-400" />
-              <span>المشاركون ({remotePeerEntries.length + 1})</span>
-            </div>
-            <button
-              className="ribbon-toggle-btn"
-              onClick={() => setShowVideoRibbon(false)}
-              title="إخفاء شريط الفيديو"
-            >
-              <X size={13} />
-            </button>
-          </div>
-
-          <div className="ribbon-tiles-row">
-            {/* الفيديو المحلي */}
-            <div className="ribbon-tile-item">
-              <VideoTile
-                stream={localStream}
-                userName={userName}
-                isLocal={true}
-                isAudioMuted={isAudioMuted}
-                isVideoOff={isVideoOff}
-                isScreenSharing={isScreenSharing}
-                audioLevel={audioLevel}
-                isCompact={true}
-              />
-            </div>
-
-            {/* فيديوهات المشتركين الآخرين */}
-            {remotePeerEntries.map(([peerId, peer]) => (
-              <div key={peerId} className="ribbon-tile-item">
-                <VideoTile
-                  stream={peer.stream}
-                  userName={peer.userName}
-                  isLocal={false}
-                  isAudioMuted={peer.isAudioMuted}
-                  isVideoOff={peer.isVideoOff}
-                  isScreenSharing={peer.isScreenSharing}
-                  audioLevel={0}
-                  stats={statsMap[peerId]}
-                  isCompact={true}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
